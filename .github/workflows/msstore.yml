@@ -5,8 +5,9 @@
 # the package. Skipped for pre-releases, whose MSIX version (0.2.0-rc.1 -> 0.2.0.0) the final
 # release would need to beat.
 #
-# Partner Center refuses a new submission while another is in progress, so a draft left there
-# (by hand, or by a run with commit off) has to be finished or deleted before the next release.
+# A submission already pending in Partner Center (a draft made by hand or by a run with commit
+# off, or one still in certification) stops the run unchanged: the Store CLI would delete it to
+# make its own. Finish or delete it there, then run this workflow by hand for the tag.
 #
 # Required repository secrets (a Microsoft Entra application added in Partner Center › Account
 # settings › User management › Microsoft Entra applications, with the Manager role). Without
@@ -68,11 +69,15 @@ jobs:
             echo "::warning::No Microsoft Store secrets (MSSTORE_*): $TAG is not submitted to the Store."
             exit 0
           fi
-          case "$TAG" in
-            v[0-9]*.[0-9]*.[0-9]*) ;;
-            *) echo "::error::'$TAG' is not a release tag such as v0.11.0"; exit 1 ;;
-          esac
-          if [ "$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq '.prerelease')" = true ] || [ "${TAG#*-}" != "$TAG" ]; then
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::'$TAG' is not a release tag such as v0.11.0"; exit 1
+          fi
+          # A failed lookup stops the run rather than reading as "not a pre-release".
+          prerelease="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq '.prerelease')"
+          if [ "$prerelease" != true ] && [ "$prerelease" != false ]; then
+            echo "::error::Could not read whether $TAG is a pre-release ('$prerelease')"; exit 1
+          fi
+          if [ "$prerelease" = true ] || [ "${TAG#*-}" != "$TAG" ]; then
             echo "::notice::$TAG is a pre-release: not submitted to the Store."
             exit 0
           fi
@@ -89,7 +94,9 @@ jobs:
           VERSION: ${{ steps.release.outputs.version }}
         run: |
           mkdir -p msix
-          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir msix --pattern "RustGIS-$VERSION-windows-*.msix"
+          # These two by name: makeappx bundles every file in the folder.
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir msix \
+            --pattern "RustGIS-$VERSION-windows-x86_64.msix" --pattern "RustGIS-$VERSION-windows-aarch64.msix"
           ls -l msix
           # Both architectures, or the Store would offer one platform only.
           for arch in x86_64 aarch64; do
@@ -110,8 +117,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "makeappx bundle failed ($LASTEXITCODE)" }
           Get-Item "bundle\RustGIS-$env:VERSION.msixbundle"
 
-      - uses: microsoft/microsoft-store-apppublisher@cc9910a8d59f2eb55cbb83df0a3800cf3b5300e0 # v1.4
+      # Only installs the Store CLI (msstore) on the PATH; its one input is the CLI's version,
+      # pinned because the publish step relies on how this version treats a pending submission.
+      - name: Install the Store CLI
+        uses: microsoft/microsoft-store-apppublisher@cc9910a8d59f2eb55cbb83df0a3800cf3b5300e0 # v1.4
         if: steps.release.outputs.tag != ''
+        with:
+          version: v0.4.5
 
       - name: Publish the submission
         if: steps.release.outputs.tag != ''
@@ -128,6 +140,14 @@ jobs:
           msstore reconfigure --tenantId $env:MSSTORE_TENANT_ID --sellerId $env:MSSTORE_SELLER_ID `
             --clientId $env:MSSTORE_CLIENT_ID --clientSecret $env:MSSTORE_CLIENT_SECRET
           if ($LASTEXITCODE -ne 0) { throw "msstore reconfigure failed ($LASTEXITCODE)" }
+          # `msstore publish` deletes a pending submission to make its own, losing a draft's changes
+          # or one in certification: stop instead, and leave it for a maintainer.
+          $app = (& msstore apps get $env:PRODUCT_ID) -join "`n"
+          if ($LASTEXITCODE -ne 0) { throw "msstore apps get failed ($LASTEXITCODE)" }
+          $pending = ($app | ConvertFrom-Json).pendingApplicationSubmission
+          if ($pending -and $pending.id) {
+            throw "A submission ($($pending.id)) is already pending in Partner Center: submit or delete it there, then run this workflow by hand for v$env:VERSION."
+          }
           # The bundle replaces every package of the last submission (until now, a lone x64
           # .msix uploaded by hand), so the Store offers exactly this release's two architectures.
           $publish = @("publish", "bundle\RustGIS-$env:VERSION.msixbundle", "--appId", $env:PRODUCT_ID, "--replacePackages")
