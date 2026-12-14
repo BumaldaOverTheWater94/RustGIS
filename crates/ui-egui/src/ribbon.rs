@@ -5096,10 +5096,10 @@ fn shadow_controls(app: &mut RustGisApp, ui: &mut Ui, id: u32, current: Option<r
     let rows = current.map(|s| s.drawn()).map(|sh| {
         (
             vec![
-                ("dx", tl!("Across"), sh.dx, -lim, lim, 1.0, " pt"),
-                ("dy", tl!("Down"), sh.dy, -lim, lim, 1.0, " pt"),
-                ("blur", tl!("Blur"), sh.blur, 0.0, SHADOW_BLUR_POINTS, 1.0, " pt"),
-                ("opacity", tl!("Opacity"), sh.opacity, 0.0, 1.0, 100.0, " %"),
+                ("dx", tl!("Across"), sh.dx, -lim, lim, 1.0, true),
+                ("dy", tl!("Down"), sh.dy, -lim, lim, 1.0, true),
+                ("blur", tl!("Blur"), sh.blur, 0.0, SHADOW_BLUR_POINTS, 1.0, true),
+                ("opacity", tl!("Opacity"), sh.opacity, 0.0, 1.0, 100.0, false),
             ],
             sh.color,
         )
@@ -5114,9 +5114,9 @@ fn glow_controls(app: &mut RustGisApp, ui: &mut Ui, id: u32, current: Option<rus
     let rows = current.map(|g| g.drawn()).map(|g| {
         (
             vec![
-                ("spread", tl!("Spread"), g.spread, 0.0, GLOW_SPREAD_POINTS, 1.0, " pt"),
-                ("blur", tl!("Blur"), g.blur, 0.0, SHADOW_BLUR_POINTS, 1.0, " pt"),
-                ("opacity", tl!("Opacity"), g.opacity, 0.0, 1.0, 100.0, " %"),
+                ("spread", tl!("Spread"), g.spread, 0.0, GLOW_SPREAD_POINTS, 1.0, true),
+                ("blur", tl!("Blur"), g.blur, 0.0, SHADOW_BLUR_POINTS, 1.0, true),
+                ("opacity", tl!("Opacity"), g.opacity, 0.0, 1.0, 100.0, false),
             ],
             g.color,
         )
@@ -5125,8 +5125,8 @@ fn glow_controls(app: &mut RustGisApp, ui: &mut Ui, id: u32, current: Option<rus
 }
 
 /// A row of [`beneath_controls`]: the key it sets, its label, the value drawn, its range, the
-/// factor it is shown at and its unit.
-type BeneathRow = (&'static str, &'static str, f64, f64, f64, f64, &'static str);
+/// factor it is shown at, and whether it is in points of 1/96 inch ("px", #4205) or a percentage.
+type BeneathRow = (&'static str, &'static str, f64, f64, f64, f64, bool);
 
 /// The controls of an effect drawn beneath layer `id` (a drop shadow or an outer glow): a box that
 /// turns it on or off with `command`, then, when it is on, its `rows` and its colour, each change
@@ -5153,15 +5153,19 @@ fn beneath_controls(
     }
     let Some((rows, color)) = rows else { return };
     egui::Grid::new((command, id)).num_columns(2).show(ui, |ui| {
-        for (key, label, value, lo, hi, shown_as, suffix) in rows {
+        for (key, label, value, lo, hi, shown_as, px) in rows {
             let input_label = ui.label(label);
             let mut v = value * shown_as;
             let drag = Dragged::lend(ui, egui::Id::unique((command, key, id)), &mut v);
-            let resp = ui
+            let suffix = if px { crate::widgets::px_suffix() } else { " %".to_owned() };
+            let mut resp = ui
                 .add(
                     egui::DragValue::new(&mut v).update_while_editing(false).range(lo * shown_as..=hi * shown_as).speed(0.1).suffix(suffix),
                 )
                 .labelled_by(input_label.id);
+            if px {
+                resp = resp.on_hover_text(crate::widgets::px_hint());
+            }
             if drag.settled(ui, &resp, &mut v) && v != value * shown_as {
                 set(app, key, json!(v / shown_as));
             }
@@ -5193,11 +5197,13 @@ fn heat_map_controls(app: &mut RustGisApp, ui: &mut Ui, id: u32, heat: &rustgis_
         let (lo, hi) = if heat.metres { HEAT_RADIUS_METRES } else { HEAT_RADIUS_POINTS };
         let resp = ui
             .add(egui::DragValue::new(&mut r).update_while_editing(false).range(lo..=hi).speed(shown * 0.02).suffix(if heat.metres {
-                " m"
+                " m".to_owned()
             } else {
-                " pt"
+                crate::widgets::px_suffix()
             }))
             .labelled_by(input_label.id);
+        // A radius in points is 1/96 inch, "px" (#4205).
+        let resp = if heat.metres { resp } else { resp.on_hover_text(crate::widgets::px_hint()) };
         if drag.settled(ui, &resp, &mut r) && r != shown {
             set(app, json!({"radius": r}));
         }
@@ -5300,9 +5306,16 @@ fn cluster_controls(app: &mut RustGisApp, ui: &mut Ui, id: u32, c: &rustgis_engi
             let mut v = shown;
             let drag = Dragged::lend(ui, egui::Id::unique(("cluster", key, id)), &mut v);
             let resp = ui
-                .add(egui::DragValue::new(&mut v).update_while_editing(false).range(lo..=hi).speed(shown * 0.02).suffix(" pt"))
+                .add(
+                    egui::DragValue::new(&mut v)
+                        .update_while_editing(false)
+                        .range(lo..=hi)
+                        .speed(shown * 0.02)
+                        .suffix(crate::widgets::px_suffix()),
+                )
                 .labelled_by(input_label.id)
-                .on_hover_text(tl!(tip));
+                .on_hover_text(tl!(tip))
+                .on_hover_text(crate::widgets::px_hint());
             if drag.settled(ui, &resp, &mut v) && v != shown {
                 set(app, json!({key: v}));
             }
@@ -5367,10 +5380,11 @@ fn displacement_controls(app: &mut RustGisApp, ui: &mut Ui, id: u32, d: &rustgis
                         .range(lo..=hi)
                         .speed(shown.max(1.0) * 0.02)
                         .max_decimals(2)
-                        .suffix(" pt"),
+                        .suffix(crate::widgets::px_suffix()),
                 )
                 .labelled_by(input_label.id)
-                .on_hover_text(tl!(tip));
+                .on_hover_text(tl!(tip))
+                .on_hover_text(crate::widgets::px_hint());
             if drag.settled(ui, &resp, &mut v) && v != shown {
                 set(app, json!({key: v}));
             }
@@ -5909,7 +5923,15 @@ fn drawing_group(app: &mut RustGisApp, ui: &mut Ui, layer: &rustgis_engine::map:
             });
             let mut w = layer.renderer.base_symbol().stroke_width;
             ui.horizontal(|ui| {
-                let resp = ui.add(egui::DragValue::new(&mut w).update_while_editing(false).range(0.0..=10.0).speed(0.05).suffix(" pt"));
+                let resp = ui
+                    .add(
+                        egui::DragValue::new(&mut w)
+                            .update_while_editing(false)
+                            .range(0.0..=10.0)
+                            .speed(0.05)
+                            .suffix(crate::widgets::px_suffix()),
+                    )
+                    .on_hover_text(crate::widgets::px_hint());
                 if crate::widgets::changed(&resp) {
                     crate::widgets::one_step_per_press(app, &resp);
                     let _ = app.run("layer.outline", json!({"width": w}));
@@ -5923,13 +5945,15 @@ fn drawing_group(app: &mut RustGisApp, ui: &mut Ui, layer: &rustgis_engine::map:
                     // back into it as soon as the tab is shown (#4207).
                     use rustgis_engine::map::symbology::{MAX_MARKER_SIZE, MIN_MARKER_SIZE};
                     let was = s;
-                    let resp = ui.add(
-                        egui::DragValue::new(&mut s)
-                            .update_while_editing(false)
-                            .range(MIN_MARKER_SIZE..=MAX_MARKER_SIZE)
-                            .speed(0.1)
-                            .suffix(" pt"),
-                    );
+                    let resp = ui
+                        .add(
+                            egui::DragValue::new(&mut s)
+                                .update_while_editing(false)
+                                .range(MIN_MARKER_SIZE..=MAX_MARKER_SIZE)
+                                .speed(0.1)
+                                .suffix(crate::widgets::px_suffix()),
+                        )
+                        .on_hover_text(crate::widgets::px_hint());
                     // egui adds an arrow key's step after it clamps to the range: kept in it here.
                     let s = s.clamp(MIN_MARKER_SIZE, MAX_MARKER_SIZE);
                     if crate::widgets::changed(&resp) && s != was {

@@ -165,6 +165,19 @@ pub(crate) fn reorder_drag(ui: &Ui, resp: &Response, reorder: bool) -> bool {
     moved
 }
 
+/// The suffix of a number box in points of 1/96 inch (#4205): symbol sizes, line, outline and
+/// stroke widths, offsets, dash and pattern lengths. It reads "px", as a "pt" would be taken for
+/// the typographic point (1/72 inch) text sizes are in and keep as their suffix. Give the box
+/// [`px_hint`] as its hover text.
+pub(crate) fn px_suffix() -> String {
+    format!(" {}", tl!("px"))
+}
+
+/// The hover text of a box with [`px_suffix`]: what its unit is.
+pub(crate) fn px_hint() -> &'static str {
+    tl!("1/96 inch, a screen pixel at 100 %")
+}
+
 /// Makes the command the caller runs next, for a change of `r`, part of the undo step of the
 /// pointer press making it: a number dragged, or a colour picked in its picker, is one step to
 /// undo however many changes it makes (#1194). A number typed into `r` is a step of its own, even

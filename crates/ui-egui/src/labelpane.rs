@@ -1146,10 +1146,11 @@ fn crowding(app: &mut RustGisApp, ui: &mut Ui, l: &Layer, c: &Class) {
                         .range(LABEL_CLEARANCE)
                         .speed(0.1)
                         .max_decimals(1)
-                        .suffix(" pt"),
+                        .suffix(crate::widgets::px_suffix()),
                 )
                 .labelled_by(input_label.id)
-                .on_hover_text(tl!("The room this class's labels keep free of other labels."));
+                .on_hover_text(tl!("The room this class's labels keep free of other labels."))
+                .on_hover_text(crate::widgets::px_hint());
             if drag.settled(ui, &r, &mut v) && label_clearance(v) != c.it.clearance {
                 run(app, "labels.placement", c.params(json!({"clearance": label_clearance(v)})));
             }
@@ -1180,10 +1181,11 @@ fn crowding(app: &mut RustGisApp, ui: &mut Ui, l: &Layer, c: &Class) {
                             .speed(1.0)
                             .max_decimals(0)
                             .prefix(format!("{} ", tl!("within")))
-                            .suffix(" pt"),
+                            .suffix(crate::widgets::px_suffix()),
                     )
                     .labelled_by(input_label.id)
-                    .on_hover_text(tl!("How close two labels of one text may be before the one placed later is left out."));
+                    .on_hover_text(tl!("How close two labels of one text may be before the one placed later is left out."))
+                    .on_hover_text(crate::widgets::px_hint());
                 // An edit that ends in the frame the box changes yields to the box (#2847).
                 if drag.settled(ui, &r, &mut v) && !toggled && label_duplicates(v) != within {
                     run(app, "labels.placement", c.params(json!({"removeDuplicates": label_duplicates(v)})));
@@ -1214,10 +1216,11 @@ fn crowding(app: &mut RustGisApp, ui: &mut Ui, l: &Layer, c: &Class) {
                         .speed(1.0)
                         .max_decimals(0)
                         .prefix(format!("{} ", tl!("at most")))
-                        .suffix(" pt"),
+                        .suffix(crate::widgets::px_suffix()),
                 )
                 .labelled_by(input_label.id)
-                .on_hover_text(tl!("The longest a callout's line may be."));
+                .on_hover_text(tl!("The longest a callout's line may be."))
+                .on_hover_text(crate::widgets::px_hint());
             crate::ribbon::live_drag(
                 app,
                 ui,

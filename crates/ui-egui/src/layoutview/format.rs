@@ -250,8 +250,16 @@ pub(super) fn outline_rows(
         let mut w = line.width;
         let drag = Dragged::lend(ui, line.drag, &mut w);
         let mut r = ui
-            .add(egui::DragValue::new(&mut w).update_while_editing(false).range(line.range).speed(0.05).max_decimals(2).suffix(" pt"))
-            .labelled_by(input_label.id);
+            .add(
+                egui::DragValue::new(&mut w)
+                    .update_while_editing(false)
+                    .range(line.range)
+                    .speed(0.05)
+                    .max_decimals(2)
+                    .suffix(crate::widgets::px_suffix()),
+            )
+            .labelled_by(input_label.id)
+            .on_hover_text(crate::widgets::px_hint());
         if let Some(hint) = hint {
             r = r.on_hover_text(hint);
         }
@@ -480,11 +488,13 @@ pub(super) fn properties(app: &mut RustGisApp, ui: &mut Ui, layout: &Layout, li:
                         }
                         ui.end_row();
                     }
-                    for (label, key, drag_id, current, max, suffix) in [
-                        ("Outline width", "width", "background_width", b.width, MAX_BACKGROUND_WIDTH, " pt"),
-                        ("Corner radius", "radius", "background_radius", b.radius, MAX_BACKGROUND_RADIUS, " mm"),
-                        ("Padding", "padding", "background_padding", b.padding, MAX_BACKGROUND_PADDING, " mm"),
+                    for (label, key, drag_id, current, max, px) in [
+                        ("Outline width", "width", "background_width", b.width, MAX_BACKGROUND_WIDTH, true),
+                        ("Corner radius", "radius", "background_radius", b.radius, MAX_BACKGROUND_RADIUS, false),
+                        ("Padding", "padding", "background_padding", b.padding, MAX_BACKGROUND_PADDING, false),
                     ] {
+                        // The outline's width in points of 1/96 inch, "px" (#4205), the rest in mm.
+                        let suffix = if px { crate::widgets::px_suffix() } else { " mm".to_owned() };
                         let input_label = ui.label(tl!(label));
                         let mut v = current;
                         let drag = Dragged::lend(ui, drag_key(drag_id), &mut v);
@@ -661,11 +671,12 @@ fn fills_at(e: &Element, (x, y): (f64, f64)) -> impl Iterator<Item = rustgis_eng
 /// A row of a layout element's text size in points, within [`LAYOUT_TEXT_SIZE`], labelled `label`
 /// (#2581): the size it settles on when it differs from `current`.
 pub(super) fn text_size_row(ui: &mut egui::Ui, label: impl Into<egui::WidgetText>, key: egui::Id, current: f64) -> Option<f64> {
-    points_row(ui, label, key, current, LAYOUT_TEXT_SIZE, None)
+    points_row(ui, label, key, current, LAYOUT_TEXT_SIZE, None, false)
 }
 
 /// A row of a length in points, within `range`, labelled `label` and with `hover` over its box:
-/// the value it settles on when it differs from `current`.
+/// the value it settles on when it differs from `current`. With `px`, the points are 1/96 inch
+/// and shown as "px" (#4205); without, typographic (1/72 inch, a text size) and shown as "pt".
 pub(super) fn points_row(
     ui: &mut egui::Ui,
     label: impl Into<egui::WidgetText>,
@@ -673,15 +684,23 @@ pub(super) fn points_row(
     current: f64,
     range: std::ops::RangeInclusive<f64>,
     hover: Option<&str>,
+    px: bool,
 ) -> Option<f64> {
     let input_label = ui.label(label);
     let mut pt = current;
     let drag = Dragged::lend(ui, key, &mut pt);
     let mut r = ui
-        .add(egui::DragValue::new(&mut pt).update_while_editing(false).range(range).speed(0.1).max_decimals(1).suffix(" pt"))
+        .add(egui::DragValue::new(&mut pt).update_while_editing(false).range(range).speed(0.1).max_decimals(1).suffix(if px {
+            crate::widgets::px_suffix()
+        } else {
+            " pt".to_owned()
+        }))
         .labelled_by(input_label.id);
     if let Some(hover) = hover {
         r = r.on_hover_text(hover);
+    }
+    if px {
+        r = r.on_hover_text(crate::widgets::px_hint());
     }
     let settled = drag.settled(ui, &r, &mut pt) && (pt - current).abs() > 1e-6;
     ui.end_row();

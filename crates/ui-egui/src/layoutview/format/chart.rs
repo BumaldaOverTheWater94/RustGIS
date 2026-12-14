@@ -259,9 +259,10 @@ pub(super) fn chart_rows(
                         .range(0.0..=max)
                         .speed(0.05)
                         .max_decimals(2)
-                        .suffix(" pt"),
+                        .suffix(crate::widgets::px_suffix()),
                 )
-                .labelled_by(input_label.id);
+                .labelled_by(input_label.id)
+                .on_hover_text(crate::widgets::px_hint());
             // A width typed and left as the box is turned off in the same
             // frame is let go: sent after the null, it would bring the outline
             // back. `settled` still runs, so the edit is cleared.

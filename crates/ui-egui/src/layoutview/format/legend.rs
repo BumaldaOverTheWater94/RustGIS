@@ -182,18 +182,18 @@ pub(super) fn legend_property_rows(app: &mut RustGisApp, ui: &mut Ui, li: usize,
             "patchWidth",
             *patch_width,
             LEGEND_PATCH_WIDTH_RANGE,
-            tl!("How wide the line and polygon patches are, in points at the default text size"),
+            tl!("How wide the line and polygon patches are, at the default text size"),
         ),
         (
             tl!("Patch height"),
             "patchHeight",
             *patch_height,
             LEGEND_PATCH_HEIGHT_RANGE,
-            tl!("How tall the line and polygon patches are, in points at the default text size"),
+            tl!("How tall the line and polygon patches are, at the default text size"),
         ),
     ];
     for (label, field, current, range, hover) in patch_boxes {
-        if let Some(pt) = points_row(ui, label, drag_key(field), current, range, Some(hover)) {
+        if let Some(pt) = points_row(ui, label, drag_key(field), current, range, Some(hover), true) {
             update(app, json!({field: pt}));
         }
     }
@@ -246,7 +246,7 @@ pub(super) fn legend_property_rows(app: &mut RustGisApp, ui: &mut Ui, li: usize,
     }
     // Its layer names' points; the labels, title, rows and swatches follow (#2581, #4210).
     let hint = tl!("The size of the layer names. Class labels and the subtitle are drawn at 17/18 of it");
-    if let Some(pt) = points_row(ui, tl!("Text size"), drag_key("textSize"), *text_size, LAYOUT_TEXT_SIZE, Some(hint)) {
+    if let Some(pt) = points_row(ui, tl!("Text size"), drag_key("textSize"), *text_size, LAYOUT_TEXT_SIZE, Some(hint), false) {
         update(app, json!({"textSize": pt}));
     }
     // Each level of its texts over that size (#3676).

@@ -245,9 +245,10 @@ fn grid_properties(
                     .range(0.0..=MAX_GRID_WIDTH)
                     .speed(0.05)
                     .max_decimals(2)
-                    .suffix(" pt"),
+                    .suffix(crate::widgets::px_suffix()),
             )
-            .labelled_by(input_label.id);
+            .labelled_by(input_label.id)
+            .on_hover_text(crate::widgets::px_hint());
         if drag.settled(ui, &r, &mut w) && (w - g.width).abs() > 1e-9 {
             set(app, json!({"width": w}));
         }

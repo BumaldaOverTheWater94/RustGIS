@@ -607,26 +607,29 @@ The new layer contains a copy of the selected features. Recreate it if the flag 
 
 ### Sizes and units
 
-RustGIS measures sizes in two kinds of point, and both are shown as "pt":
+RustGIS measures sizes in two kinds of point:
 
 - **Symbol sizes and line widths** (marker sizes, Proportional Symbols' smallest and largest
-  sizes, outline, line and stroke widths and offsets, dash lengths, and the widths of layout
-  lines, rectangles, ellipses and grids) are in points of 1/96 inch, a screen pixel at 100 %:
-  a 72 pt circle marker is 72 pixels across in a map exported at 96 dpi, which is 0.75 inch, and
-  1 pt is 0.75 of a typographic point. Other shapes differ from the circle: a square is 0.9 of
+  sizes, outline, line and stroke widths and offsets, dash lengths, fill patterns, chart symbols,
+  cluster and displacement symbols, drop shadows and glows, a label class's clearance, duplicate
+  distance and callout length, and the widths of layout lines, rectangles, ellipses, grids and
+  chart bar outlines) are in points of 1/96 inch, a screen pixel at 100 %. The panes show them
+  as **px**, and their boxes' hover text says what the unit is. A circle marker of size 72 is
+  72 pixels across in a map exported at 96 dpi, which is 0.75 inch, and 1 px is 0.75 of a
+  typographic point. Other shapes differ from the circle: a square is 0.9 of
   its size across, a diamond 0.9 wide and 1.15 tall, a triangle as wide and 0.93 tall, and a star
   about 1.14 wide and 1.09 tall.
 - **Text sizes** (labels, layout text, legend and chart text) are typographic points, 1/72 inch,
-  as in other programs: a 72 pt label's em is one inch.
+  as in other programs: a 72 pt label's em is one inch. So are the lengths that go with a label's
+  or a text's letters: their halo and outline widths, letter spacing, and a label's offsets. The
+  panes show them as **pt**.
 
 So a size from ArcGIS Pro, QGIS or a style guide, where every point is 1/72 inch, is typed as is
 for text and multiplied by 4/3 for a symbol or a line: a 3 pt marker is 4 here, a 0.75 pt line
 is 1. Styles imported from QGIS are converted already. The symbols of an ArcGIS map or feature
 service layer are not converted yet, a known gap, so for now they draw at 3/4 of the size the
-service gives them. The help of the main symbol commands (`layer.marker`, `layer.outline`,
-`layer.symbology`, `layer.sizeBy` and `layout.addElement`) names these sizes as points of 1/96
-inch, `layer.lineStrokes` does so for its widths and offsets, and `layout.update` for the widths
-of rectangles, ellipses and lines; other entries say only "points", or give no unit.
+service gives them. The command help names symbol sizes and line widths as points of 1/96 inch,
+and text sizes as points.
 
 ### Reference scale
 
