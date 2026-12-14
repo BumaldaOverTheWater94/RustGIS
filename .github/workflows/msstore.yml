@@ -1,0 +1,141 @@
+# Submits a release's Windows packages to the Microsoft Store (product 9PPJW8H561LQ) after its
+# build: the x64 and ARM64 .msix files on the GitHub release are bundled into one .msixbundle and
+# published as a new submission, which goes to certification. The listing (text, screenshots, age
+# rating, the runFullTrust justification) carries over from the last submission; the Store signs
+# the package. Skipped for pre-releases, whose MSIX version (0.2.0-rc.1 -> 0.2.0.0) the final
+# release would need to beat.
+#
+# Partner Center refuses a new submission while another is in progress, so a draft left there
+# (by hand, or by a run with commit off) has to be finished or deleted before the next release.
+#
+# Required repository secrets (a Microsoft Entra application added in Partner Center › Account
+# settings › User management › Microsoft Entra applications, with the Manager role). Without
+# them the job says so and does nothing, as in a fork:
+#   MSSTORE_TENANT_ID     - the Entra tenant (directory) ID
+#   MSSTORE_SELLER_ID     - the Partner Center seller ID (Account settings › Legal info)
+#   MSSTORE_CLIENT_ID     - the application (client) ID
+#   MSSTORE_CLIENT_SECRET - a client secret of that application (it expires: renew it before then)
+name: Microsoft Store
+
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to submit, such as v0.11.0
+        required: true
+        type: string
+      commit:
+        description: Send the submission to certification (off leaves a draft in Partner Center to review and submit by hand)
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  submit:
+    name: Submit to the Microsoft Store
+    # A workflow_run fires for trial runs too; only a published release's build counts.
+    if: >-
+      github.repository == 'opengeos/RustGIS' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.event == 'release' &&
+        github.event.workflow_run.conclusion == 'success'))
+    runs-on: windows-latest
+    concurrency:
+      group: msstore
+      cancel-in-progress: false
+    env:
+      PRODUCT_ID: 9PPJW8H561LQ
+    steps:
+      - name: Resolve the release
+        id: release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # A release's build runs on its tag, which workflow_run gives as the head branch.
+          TAG: ${{ inputs.tag || github.event.workflow_run.head_branch }}
+          MSSTORE_TENANT_ID: ${{ secrets.MSSTORE_TENANT_ID }}
+          MSSTORE_SELLER_ID: ${{ secrets.MSSTORE_SELLER_ID }}
+          MSSTORE_CLIENT_ID: ${{ secrets.MSSTORE_CLIENT_ID }}
+          MSSTORE_CLIENT_SECRET: ${{ secrets.MSSTORE_CLIENT_SECRET }}
+        run: |
+          if [ -z "$MSSTORE_TENANT_ID" ] || [ -z "$MSSTORE_SELLER_ID" ] || [ -z "$MSSTORE_CLIENT_ID" ] || [ -z "$MSSTORE_CLIENT_SECRET" ]; then
+            echo "::warning::No Microsoft Store secrets (MSSTORE_*): $TAG is not submitted to the Store."
+            exit 0
+          fi
+          case "$TAG" in
+            v[0-9]*.[0-9]*.[0-9]*) ;;
+            *) echo "::error::'$TAG' is not a release tag such as v0.11.0"; exit 1 ;;
+          esac
+          if [ "$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq '.prerelease')" = true ] || [ "${TAG#*-}" != "$TAG" ]; then
+            echo "::notice::$TAG is a pre-release: not submitted to the Store."
+            exit 0
+          fi
+          version="${TAG#v}"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Download the release's MSIX packages
+        if: steps.release.outputs.tag != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.release.outputs.tag }}
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          mkdir -p msix
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir msix --pattern "RustGIS-$VERSION-windows-*.msix"
+          ls -l msix
+          # Both architectures, or the Store would offer one platform only.
+          for arch in x86_64 aarch64; do
+            test -s "msix/RustGIS-$VERSION-windows-$arch.msix" || { echo "::error::$TAG has no $arch .msix"; exit 1; }
+          done
+
+      - name: Bundle them
+        if: steps.release.outputs.tag != ''
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          $sdk = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\makeappx.exe" |
+            Sort-Object { [version]$_.Directory.Parent.Name } | Select-Object -Last 1
+          if (-not $sdk) { throw "makeappx.exe not found: the Windows SDK is missing" }
+          New-Item -ItemType Directory -Force bundle | Out-Null
+          & $sdk.FullName bundle /d msix /p "bundle\RustGIS-$env:VERSION.msixbundle" /bv "$env:VERSION.0" /o
+          if ($LASTEXITCODE -ne 0) { throw "makeappx bundle failed ($LASTEXITCODE)" }
+          Get-Item "bundle\RustGIS-$env:VERSION.msixbundle"
+
+      - uses: microsoft/microsoft-store-apppublisher@cc9910a8d59f2eb55cbb83df0a3800cf3b5300e0 # v1.4
+        if: steps.release.outputs.tag != ''
+
+      - name: Publish the submission
+        if: steps.release.outputs.tag != ''
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+          # Only a manual run can turn commit off; a release's run (no inputs) always commits.
+          COMMIT: ${{ (github.event_name == 'workflow_dispatch' && !inputs.commit) && 'false' || 'true' }}
+          MSSTORE_TENANT_ID: ${{ secrets.MSSTORE_TENANT_ID }}
+          MSSTORE_SELLER_ID: ${{ secrets.MSSTORE_SELLER_ID }}
+          MSSTORE_CLIENT_ID: ${{ secrets.MSSTORE_CLIENT_ID }}
+          MSSTORE_CLIENT_SECRET: ${{ secrets.MSSTORE_CLIENT_SECRET }}
+        run: |
+          msstore reconfigure --tenantId $env:MSSTORE_TENANT_ID --sellerId $env:MSSTORE_SELLER_ID `
+            --clientId $env:MSSTORE_CLIENT_ID --clientSecret $env:MSSTORE_CLIENT_SECRET
+          if ($LASTEXITCODE -ne 0) { throw "msstore reconfigure failed ($LASTEXITCODE)" }
+          # The bundle replaces every package of the last submission (until now, a lone x64
+          # .msix uploaded by hand), so the Store offers exactly this release's two architectures.
+          $publish = @("publish", "bundle\RustGIS-$env:VERSION.msixbundle", "--appId", $env:PRODUCT_ID, "--replacePackages")
+          if ($env:COMMIT -ne 'true') { $publish += "--noCommit" }
+          & msstore @publish
+          if ($LASTEXITCODE -ne 0) { throw "msstore publish failed ($LASTEXITCODE)" }
+          if ($env:COMMIT -eq 'true') {
+            "Submitted $env:VERSION to certification: https://partner.microsoft.com/dashboard/products/$env:PRODUCT_ID/overview" >> $env:GITHUB_STEP_SUMMARY
+          } else {
+            "Left $env:VERSION as a draft submission: review and submit it in Partner Center (https://partner.microsoft.com/dashboard/products/$env:PRODUCT_ID/overview)" >> $env:GITHUB_STEP_SUMMARY
+          }
