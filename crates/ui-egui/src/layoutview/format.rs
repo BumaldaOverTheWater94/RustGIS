@@ -498,7 +498,7 @@ pub(super) fn properties(app: &mut RustGisApp, ui: &mut Ui, layout: &Layout, li:
                         let input_label = ui.label(tl!(label));
                         let mut v = current;
                         let drag = Dragged::lend(ui, drag_key(drag_id), &mut v);
-                        let r = ui
+                        let mut r = ui
                             .add(
                                 egui::DragValue::new(&mut v)
                                     .update_while_editing(false)
@@ -508,6 +508,9 @@ pub(super) fn properties(app: &mut RustGisApp, ui: &mut Ui, layout: &Layout, li:
                                     .suffix(suffix),
                             )
                             .labelled_by(input_label.id);
+                        if px {
+                            r = r.on_hover_text(crate::widgets::px_hint());
+                        }
                         if drag.settled(ui, &r, &mut v) && (v - current).abs() > 1e-6 {
                             update(app, json!({"background": {key: v}}));
                         }
