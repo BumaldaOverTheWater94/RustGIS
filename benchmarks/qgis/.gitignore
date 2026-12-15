@@ -1,0 +1,6 @@
+# Outputs and logs of benchmark runs: only each run's results.json is kept.
+results/*/outputs/
+results/*/runs.log
+results/*/params.json
+results/*/inproc.json
+scripts/tables.md

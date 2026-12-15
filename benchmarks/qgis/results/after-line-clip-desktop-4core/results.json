@@ -1,0 +1,251 @@
+{
+ "meta": {
+  "qgis_mode": "pyqgis",
+  "label": "after-line-clip-desktop-4core",
+  "date": "2026-12-15T11:03:43",
+  "profile": "desktop",
+  "reps": 3,
+  "warmup": 1,
+  "machine": {
+   "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+   "cores": 4,
+   "mem_mib": 16087,
+   "os": "Linux-6.18.44-fc-v1782-x86_64-with-glibc2.39"
+  },
+  "rustgis_commit": "3722b91",
+  "qgis_version": "QGIS 4.4.0-Auckland 'Auckland' (exported)",
+  "versions": [
+   "QGIS 4.4.0-Auckland 'Auckland' (exported)",
+   "QGIS code branchRelease 4.4",
+   "Qt version 6.11.3",
+   "Python version 3.13.18",
+   "GDAL/OGR version 3.13.3",
+   "PROJ version 9.9.0",
+   "EPSG Registry database version v13.102 (2026-08-27)",
+   "GEOS version 3.15.1-CAPI-1.21.2",
+   "No support for SFCGAL",
+   "No support for GeographicLib",
+   "SQLite version 3.54.1",
+   "OS Ubuntu 24.04.5 LTS"
+  ],
+  "note": "rustgis-cli built from 3722b91 plus the Clip line fast path on this branch"
+ },
+ "results": [
+  {
+   "id": "clip_contours",
+   "title": "Clip 642k contour lines by a 2,000-vertex polygon",
+   "ref": [
+    "meltz",
+    "cartolab"
+   ],
+   "kind": "vector",
+   "qgis": {
+    "alg_elapsed": 4.982611682999959,
+    "alg_cpu": 4.746765752,
+    "init_elapsed": 1.1453681209998194,
+    "status": "ok",
+    "elapsed": 6.409282136999991,
+    "elapsed_min": 5.6924301970000215,
+    "elapsed_max": 6.466270919999943,
+    "cpu": 6.352606,
+    "rss_mib": 663.7109375,
+    "n": 3,
+    "runs": [
+     {
+      "elapsed": 6.409282136999991,
+      "cpu": 6.420302,
+      "rss_mib": 663.7109375,
+      "status": "ok",
+      "alg_elapsed": 4.982611682999959,
+      "alg_cpu": 4.776299481000001,
+      "init_elapsed": 1.1453681209998194
+     },
+     {
+      "elapsed": 6.466270919999943,
+      "cpu": 6.352606,
+      "rss_mib": 662.78125,
+      "status": "ok",
+      "alg_elapsed": 5.0268190070000855,
+      "alg_cpu": 4.746765752,
+      "init_elapsed": 1.217052570000078
+     },
+     {
+      "elapsed": 5.6924301970000215,
+      "cpu": 6.045242,
+      "rss_mib": 663.04296875,
+      "status": "ok",
+      "alg_elapsed": 4.48984231999998,
+      "alg_cpu": 4.54435443,
+      "init_elapsed": 0.9889334470001359
+     }
+    ]
+   },
+   "rgis": {
+    "status": "ok",
+    "elapsed": 7.272141465000004,
+    "elapsed_min": 7.168133001999877,
+    "elapsed_max": 7.27502064600003,
+    "cpu": 14.759666,
+    "rss_mib": 501.33203125,
+    "n": 3,
+    "runs": [
+     {
+      "elapsed": 7.272141465000004,
+      "cpu": 14.940377,
+      "rss_mib": 501.33203125,
+      "status": "ok"
+     },
+     {
+      "elapsed": 7.168133001999877,
+      "cpu": 14.759666,
+      "rss_mib": 499.3828125,
+      "status": "ok"
+     },
+     {
+      "elapsed": 7.27502064600003,
+      "cpu": 14.754387,
+      "rss_mib": 499.6484375,
+      "status": "ok"
+     }
+    ]
+   },
+   "check": {
+    "qgis": {
+     "features": 218982,
+     "area": 0.0,
+     "length": 72184111.666,
+     "vertices": 4436301,
+     "field_sums": {
+      "id": 74594398282.0,
+      "elev": 195908040.0
+     },
+     "extent": [
+      718068.00747,
+      783197.546648,
+      7692027.770769,
+      7759486.522413
+     ],
+     "crs": "31983",
+     "bytes": 109535232
+    },
+    "rgis": {
+     "features": 218979,
+     "area": 0.0,
+     "length": 72184111.661,
+     "vertices": 4436979,
+     "field_sums": {
+      "id": 74593231991.0,
+      "elev": 195905070.0
+     },
+     "extent": [
+      718068.007417,
+      783197.546673,
+      7692027.770772,
+      7759486.522392
+     ],
+     "crs": "31983",
+     "bytes": 104738816
+    }
+   }
+  },
+  {
+   "id": "render_100k",
+   "title": "Draw all 100k parcels to a 1600 x 1600 image",
+   "ref": [
+    "xyht",
+    "geoawesome",
+    "rustgis"
+   ],
+   "kind": "image",
+   "qgis": {
+    "alg_elapsed": 0.6462485760000618,
+    "alg_cpu": 1.941914265,
+    "init_elapsed": 1.0974277700001949,
+    "status": "ok",
+    "elapsed": 1.9483102609999605,
+    "elapsed_min": 1.9330827799999497,
+    "elapsed_max": 2.011382564000087,
+    "cpu": 3.5003889999999998,
+    "rss_mib": 389.01953125,
+    "n": 3,
+    "runs": [
+     {
+      "elapsed": 1.9330827799999497,
+      "cpu": 3.473384,
+      "rss_mib": 388.87890625,
+      "status": "ok",
+      "alg_elapsed": 0.6327247360000001,
+      "alg_cpu": 1.913184688,
+      "init_elapsed": 1.0974277700001949
+     },
+     {
+      "elapsed": 1.9483102609999605,
+      "cpu": 3.632674,
+      "rss_mib": 388.29296875,
+      "status": "ok",
+      "alg_elapsed": 0.6651722980000159,
+      "alg_cpu": 2.101482701,
+      "init_elapsed": 1.0450022259999514
+     },
+     {
+      "elapsed": 2.011382564000087,
+      "cpu": 3.5003889999999998,
+      "rss_mib": 389.01953125,
+      "status": "ok",
+      "alg_elapsed": 0.6462485760000618,
+      "alg_cpu": 1.941914265,
+      "init_elapsed": 1.1042307180000535
+     }
+    ]
+   },
+   "rgis": {
+    "status": "ok",
+    "elapsed": 1.8089757870000085,
+    "elapsed_min": 1.7541387730000224,
+    "elapsed_max": 1.817269425999939,
+    "cpu": 2.808764,
+    "rss_mib": 207.0,
+    "n": 3,
+    "runs": [
+     {
+      "elapsed": 1.817269425999939,
+      "cpu": 2.808764,
+      "rss_mib": 207.0,
+      "status": "ok"
+     },
+     {
+      "elapsed": 1.7541387730000224,
+      "cpu": 2.853231,
+      "rss_mib": 206.82421875,
+      "status": "ok"
+     },
+     {
+      "elapsed": 1.8089757870000085,
+      "cpu": 2.767565,
+      "rss_mib": 207.0,
+      "status": "ok"
+     }
+    ]
+   },
+   "check": {
+    "qgis": {
+     "width": 1600,
+     "height": 1600,
+     "bands": 3,
+     "type": "Byte",
+     "valid": 2560000,
+     "mean": 158.1086,
+     "min": 35.0,
+     "max": 232.0,
+     "bytes": 7689854
+    },
+    "rgis": {
+     "width": 1600,
+     "height": 1600,
+     "bands": 4,
+     "bytes": 4567247
+    }
+   }
+  }
+ ]
+}
