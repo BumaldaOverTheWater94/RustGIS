@@ -12,7 +12,7 @@ pub(crate) fn converse(cfg: &Config, system: &str, turns: &[Turn], tools: &[Tool
             }
             Turn::Assistant { text, calls, .. } => {
                 let mut parts = Vec::new();
-                if !text.is_empty() {
+                if !text.trim().is_empty() {
                     parts.push(json!({"text":text}));
                 }
                 for call in calls {

@@ -93,12 +93,13 @@ pub(crate) fn request(cfg: &Config, body: Option<String>) -> HttpRequest {
         return HttpRequest { method, url: String::new(), headers: vec![], body: None };
     };
     let runtime = cfg.provider == "bedrock";
+    let origin = if runtime { base } else { base.strip_suffix("/openai/v1").or_else(|| base.strip_suffix("/v1")).unwrap_or(base) };
     let mut headers = Vec::new();
     let url = if body.is_none() {
         if runtime {
             format!("https://bedrock.{region}.amazonaws.com/foundation-models?byOutputModality=TEXT")
         } else {
-            format!("{base}/models")
+            format!("{origin}/v1/models")
         }
     } else {
         headers.push(("Content-Type".into(), "application/json".into()));
@@ -112,12 +113,19 @@ pub(crate) fn request(cfg: &Config, body: Option<String>) -> HttpRequest {
             let action = if stream { "converse-stream" } else { "converse" };
             format!("{base}/model/{}/{action}", s3::encode(model, true))
         } else {
-            // Hosted GPT models use the OpenAI path. GPT-OSS uses /v1.
-            let hosted =
-                model.strip_prefix("openai.gpt-").is_some_and(|s| matches!(s.split(['.', '-']).next(), Some("5" | "6" | "daybreak")));
-            let origin = base.strip_suffix("/openai/v1").or_else(|| base.strip_suffix("/v1")).unwrap_or(base);
-            let prefix = if hosted { "/openai/v1" } else { "/v1" };
-            format!("{origin}{prefix}/chat/completions")
+            // Hosted GPT and Gemma 4 models use /openai/v1; GPT-OSS uses /v1.
+            let openai_path =
+                model.strip_prefix("openai.gpt-").is_some_and(|s| matches!(s.split(['.', '-']).next(), Some("5" | "6" | "daybreak")))
+                    || model.starts_with("google.gemma-4");
+            let gpt_oss = model.starts_with("openai.gpt-oss");
+            let root = if openai_path {
+                format!("{origin}/openai/v1")
+            } else if gpt_oss {
+                format!("{origin}/v1")
+            } else {
+                base.to_owned()
+            };
+            format!("{root}/chat/completions")
         }
     };
     // Only the native worker replaces this scheme with a signature, on each attempt.

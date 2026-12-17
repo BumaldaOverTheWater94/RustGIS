@@ -59,7 +59,8 @@ fn mantle_uses_the_chat_completions_transport_and_bearer_key() {
     let mut cfg = config("bedrock-mantle");
     for base_url in ["https://bedrock-mantle.us-east-1.api.aws/v1", "https://bedrock-mantle.us-east-1.api.aws/openai/v1"] {
         cfg.base_url = base_url.into();
-        for (id, path) in [("openai.gpt-oss-20b", "/v1"), ("openai.gpt-5.4", "/openai/v1")] {
+        assert_eq!(provider::models_request(&cfg).url, "https://bedrock-mantle.us-east-1.api.aws/v1/models");
+        for (id, path) in [("openai.gpt-oss-20b", "/v1"), ("openai.gpt-5.4", "/openai/v1"), ("google.gemma-4-e2b", "/openai/v1")] {
             cfg.model = id.into();
             let req = chat_request(&cfg, "system", &[Turn::User("Hello".into(), vec![])], &[example_tool()]);
             assert_eq!(req.url, format!("https://bedrock-mantle.us-east-1.api.aws{path}/chat/completions"));
@@ -71,8 +72,10 @@ fn mantle_uses_the_chat_completions_transport_and_bearer_key() {
             assert_eq!(body["tools"][0]["function"]["name"], "locate");
         }
     }
-    cfg.base_url = "https://bedrock-mantle.us-east-1.api.aws/v1".into();
-    assert_eq!(provider::models_request(&cfg).url, "https://bedrock-mantle.us-east-1.api.aws/v1/models");
+    cfg.base_url = "https://bedrock-mantle.us-east-1.api.aws/openai/v1".into();
+    cfg.model = "future.custom-model".into();
+    let req = chat_request(&cfg, "system", &[Turn::User("Hello".into(), vec![])], &[]);
+    assert_eq!(req.url, "https://bedrock-mantle.us-east-1.api.aws/openai/v1/chat/completions");
 }
 
 #[test]
@@ -222,7 +225,7 @@ fn empty_tool_result_uses_a_non_empty_placeholder() {
     let turns = [
         Turn::User("run".into(), vec![]),
         Turn::Assistant {
-            text: String::new(),
+            text: "  \n".into(),
             calls: vec![ToolCall { id: "c1".into(), name: "list_layers".into(), args: json!({}) }],
             native: None,
         },
@@ -236,6 +239,9 @@ fn empty_tool_result_uses_a_non_empty_placeholder() {
     ];
     let req = chat_request(&cfg, "prompt", &turns, &[example_tool()]);
     let body: Value = serde_json::from_str(req.body.as_deref().unwrap()).unwrap();
+    let assistant_blocks = body["messages"][1]["content"].as_array().unwrap();
+    assert_eq!(assistant_blocks.len(), 1);
+    assert!(assistant_blocks[0].get("toolUse").is_some());
     assert_eq!(body["messages"][2]["content"][0]["toolResult"]["content"][0]["text"], "(no output)");
 }
 

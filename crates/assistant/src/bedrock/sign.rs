@@ -47,20 +47,30 @@ fn run_command_until(mut cmd: Command, deadline: Instant) -> Result<Vec<u8>, Err
             return Err("The AWS CLI could not export credentials. Check AWS_PROFILE and your sign-in.".into());
         }
     };
+    let mut status = None;
     let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) => {}
-            Err(_) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err("The AWS CLI could not export credentials. Check AWS_PROFILE and your sign-in.".into());
+        if status.is_none() {
+            match child.try_wait() {
+                Ok(Some(done)) => status = Some(done),
+                Ok(None) => {}
+                Err(_) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err("The AWS CLI could not export credentials. Check AWS_PROFILE and your sign-in.".into());
+                }
             }
+        }
+        if let Some(done) = status
+            && reader.is_finished()
+        {
+            break done;
         }
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {
-            let _ = child.kill();
-            let _ = child.wait();
+            if status.is_none() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
             return Err(Error::transport(TransportFailure::Timeout, "Timed out waiting for aws configure export-credentials."));
         }
         std::thread::sleep(Duration::from_millis(20).min(left));
@@ -205,5 +215,16 @@ mod tests {
         cmd.args(["-c", "sleep 10"]);
         let err = run_command_until(cmd, Instant::now() + Duration::from_millis(50)).unwrap_err();
         assert_eq!(err.transport, Some(TransportFailure::Timeout));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn credential_export_stops_at_deadline_when_grandchild_holds_stdout() {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "(sleep 2) &"]);
+        let started = Instant::now();
+        let err = run_command_until(cmd, started + Duration::from_millis(50)).unwrap_err();
+        assert_eq!(err.transport, Some(TransportFailure::Timeout));
+        assert!(started.elapsed() < Duration::from_secs(1));
     }
 }
