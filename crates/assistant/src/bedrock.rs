@@ -43,8 +43,22 @@ fn endpoint(cfg: &Config) -> Option<(&str, &str)> {
     Some((base, region(host, &cfg.provider)?))
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum IamMode {
+    Static,
+    Cli,
+}
+
+pub(crate) fn iam_mode() -> Option<IamMode> {
+    match std::env::var("RUSTGIS_BEDROCK_USE_AWS_CREDENTIALS").as_deref() {
+        Ok("true" | "1") => Some(IamMode::Static),
+        Ok("cli") => Some(IamMode::Cli),
+        _ => None,
+    }
+}
+
 fn iam_enabled() -> bool {
-    matches!(std::env::var("RUSTGIS_BEDROCK_USE_AWS_CREDENTIALS").as_deref(), Ok("true" | "1" | "cli"))
+    matches!(iam_mode(), Some(IamMode::Static | IamMode::Cli))
 }
 
 pub(crate) fn checked_endpoint(cfg: &Config, chat: bool) -> Result<(&str, &str), &'static str> {
@@ -66,7 +80,7 @@ pub(crate) fn streaming() -> bool {
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn is_converse(req: &HttpRequest) -> bool {
     req.method == "POST"
-        && req.url.strip_prefix("https://").and_then(|url| url.split_once("/model/")).is_some_and(|(host, path)| {
+        && req.url.trim().strip_prefix("https://").and_then(|url| url.split_once("/model/")).is_some_and(|(host, path)| {
             region(host, "bedrock").is_some() && (path.ends_with("/converse") || path.ends_with("/converse-stream"))
         })
 }
@@ -101,9 +115,9 @@ pub(crate) fn request(cfg: &Config, body: Option<String>) -> HttpRequest {
             // Hosted GPT models use the OpenAI path. GPT-OSS uses /v1.
             let hosted =
                 model.strip_prefix("openai.gpt-").is_some_and(|s| matches!(s.split(['.', '-']).next(), Some("5" | "6" | "daybreak")));
-            let root = base.trim_end_matches("/v1");
-            let root = if hosted && !root.ends_with("/openai") { format!("{root}/openai/v1") } else { base.to_owned() };
-            format!("{root}/chat/completions")
+            let origin = base.strip_suffix("/openai/v1").or_else(|| base.strip_suffix("/v1")).unwrap_or(base);
+            let prefix = if hosted { "/openai/v1" } else { "/v1" };
+            format!("{origin}{prefix}/chat/completions")
         }
     };
     // Only the native worker replaces this scheme with a signature, on each attempt.

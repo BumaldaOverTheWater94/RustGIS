@@ -491,8 +491,9 @@ pub fn first_keyed(config: impl Fn(&str) -> Config) -> Option<&'static str> {
         .map(|p| p.id)
 }
 
-/// Whether the web app can use the provider: a sign-in needs a server on this computer, and
-/// Ollama Cloud and the native Bedrock transport are unavailable here.
+/// Whether the web app can use the provider: a sign-in needs a server on this computer,
+/// ollama.com refuses requests from web pages (its CORS preflight), and the native Bedrock
+/// transport is unavailable here.
 pub fn works_in_browser(p: &Preset) -> bool {
     !p.login && p.id != "ollama-cloud" && !crate::bedrock::selected(p.id)
 }

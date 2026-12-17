@@ -28,11 +28,21 @@ fn send_with(req: &HttpRequest, timeout: std::time::Duration, mut on_chunk: Opti
             diagnostics::message_with_address(url, "only HTTPS addresses, or plain HTTP on this computer or network, are allowed").into()
         );
     }
-    let signed = crate::bedrock::sign::headers(req)?;
+    let deadline = web_time::Instant::now() + timeout;
+    let signed = crate::bedrock::sign::headers(req, deadline)?;
     let request_headers = signed.as_ref().unwrap_or(&req.headers);
+    let http_timeout = if signed.is_some() {
+        let remaining = deadline.saturating_duration_since(web_time::Instant::now());
+        if remaining.is_zero() {
+            return Err(Error::transport(TransportFailure::Timeout, "timed out waiting for AWS credentials"));
+        }
+        remaining
+    } else {
+        timeout
+    };
     let agent: ureq::Agent = ureq::Agent::config_builder()
         // Models can think for minutes on a hard request.
-        .timeout_global(Some(timeout))
+        .timeout_global(Some(http_timeout))
         .http_status_as_error(false)
         // An API key is never sent on to another address.
         .max_redirects(0)

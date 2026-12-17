@@ -40,8 +40,8 @@ impl Reply {
         let reason = match stop.as_str() {
             Some("end_turn" | "stop_sequence") if self.calls.is_empty() => "stop",
             Some("tool_use") if !self.calls.is_empty() => "tool_calls",
-            Some("max_tokens" | "model_context_window_exceeded") => "length",
-            Some("content_filtered" | "guardrail_intervened") => "content_filter",
+            Some("max_tokens" | "model_context_window_exceeded") if self.calls.is_empty() => "length",
+            Some("content_filtered" | "guardrail_intervened") if self.calls.is_empty() => "content_filter",
             _ => return Err("Bedrock did not complete the reply or its tool calls.".into()),
         };
         let mut message = json!({"role":"assistant","content":self.text});

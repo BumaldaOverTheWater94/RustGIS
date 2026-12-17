@@ -57,17 +57,21 @@ fn catalog_needs_credentials_but_no_model() {
 #[test]
 fn mantle_uses_the_chat_completions_transport_and_bearer_key() {
     let mut cfg = config("bedrock-mantle");
-    for (id, path) in [("openai.gpt-oss-20b", "/v1"), ("openai.gpt-5.4", "/openai/v1")] {
-        cfg.model = id.into();
-        let req = chat_request(&cfg, "system", &[Turn::User("Hello".into(), vec![])], &[example_tool()]);
-        assert_eq!(req.url, format!("https://bedrock-mantle.us-east-1.api.aws{path}/chat/completions"));
-        assert!(!is_converse(&req));
-        assert!(sign::headers(&req).unwrap().is_none());
-        assert!(req.headers.contains(&("Authorization".into(), "Bearer fixture".into())));
-        let body: Value = serde_json::from_str(req.body.as_deref().unwrap()).unwrap();
-        assert_eq!(body["model"], id);
-        assert_eq!(body["tools"][0]["function"]["name"], "locate");
+    for base_url in ["https://bedrock-mantle.us-east-1.api.aws/v1", "https://bedrock-mantle.us-east-1.api.aws/openai/v1"] {
+        cfg.base_url = base_url.into();
+        for (id, path) in [("openai.gpt-oss-20b", "/v1"), ("openai.gpt-5.4", "/openai/v1")] {
+            cfg.model = id.into();
+            let req = chat_request(&cfg, "system", &[Turn::User("Hello".into(), vec![])], &[example_tool()]);
+            assert_eq!(req.url, format!("https://bedrock-mantle.us-east-1.api.aws{path}/chat/completions"));
+            assert!(!is_converse(&req));
+            assert!(sign::headers(&req, web_time::Instant::now() + std::time::Duration::from_secs(5)).unwrap().is_none());
+            assert!(req.headers.contains(&("Authorization".into(), "Bearer fixture".into())));
+            let body: Value = serde_json::from_str(req.body.as_deref().unwrap()).unwrap();
+            assert_eq!(body["model"], id);
+            assert_eq!(body["tools"][0]["function"]["name"], "locate");
+        }
     }
+    cfg.base_url = "https://bedrock-mantle.us-east-1.api.aws/v1".into();
     assert_eq!(provider::models_request(&cfg).url, "https://bedrock-mantle.us-east-1.api.aws/v1/models");
 }
 
@@ -182,6 +186,57 @@ fn absent_arguments_mean_an_empty_object_but_malformed_arguments_fail() {
     assert_eq!(body["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"], "{}");
     assert!(decode(Some(json!("{"))).is_err());
     assert!(decode(Some(json!(42))).is_err());
+}
+
+#[test]
+fn truncated_or_filtered_replies_with_tool_calls_fail_instead_of_dropping_them() {
+    let tool = json!({"toolUseId":"call-1","name":"locate"});
+    for stop_reason in ["max_tokens", "model_context_window_exceeded", "content_filtered", "guardrail_intervened"] {
+        let full = json!({
+            "output":{"message":{"content":[{"text":"Partial"},{"toolUse":{"toolUseId":"call-1","name":"locate","input":{"city":"Paris"}}}]}},
+            "stopReason":stop_reason
+        });
+        assert!(reply::completion(full.to_string().as_bytes()).is_err(), "{stop_reason}");
+
+        let streamed = [
+            frame("contentBlockStart", json!({"contentBlockIndex":0,"start":{"toolUse":tool}})),
+            frame("contentBlockDelta", json!({"contentBlockIndex":0,"delta":{"toolUse":{"input":"{\"city\":\"Paris\"}"}}})),
+            frame("contentBlockStop", json!({"contentBlockIndex":0})),
+            frame("messageStop", json!({"stopReason":stop_reason})),
+        ]
+        .concat();
+        assert!(reply::stream(streamed.as_slice(), |_| {}).is_err(), "{stop_reason}");
+
+        let text_only = json!({
+            "output":{"message":{"content":[{"text":"Partial"}]}},
+            "stopReason":stop_reason
+        });
+        assert!(reply::completion(text_only.to_string().as_bytes()).is_ok(), "{stop_reason}");
+    }
+}
+
+#[test]
+fn empty_tool_result_uses_a_non_empty_placeholder() {
+    let mut cfg = config("bedrock");
+    cfg.model = "us.amazon.nova-lite-v1:0".into();
+    let turns = [
+        Turn::User("run".into(), vec![]),
+        Turn::Assistant {
+            text: String::new(),
+            calls: vec![ToolCall { id: "c1".into(), name: "list_layers".into(), args: json!({}) }],
+            native: None,
+        },
+        Turn::Results(vec![ToolResult {
+            id: "c1".into(),
+            name: "list_layers".into(),
+            content: String::new(),
+            error: false,
+            images: vec![],
+        }]),
+    ];
+    let req = chat_request(&cfg, "prompt", &turns, &[example_tool()]);
+    let body: Value = serde_json::from_str(req.body.as_deref().unwrap()).unwrap();
+    assert_eq!(body["messages"][2]["content"][0]["toolResult"]["content"][0]["text"], "(no output)");
 }
 
 #[test]

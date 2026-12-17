@@ -23,7 +23,8 @@ pub(crate) fn converse(cfg: &Config, system: &str, turns: &[Turn], tools: &[Tool
             Turn::Results(results) => {
                 let mut parts = Vec::new();
                 for result in results {
-                    let mut content = vec![json!({"text":result.content})];
+                    let text = if result.content.trim().is_empty() { "(no output)" } else { &result.content };
+                    let mut content = vec![json!({"text":text})];
                     content.extend(result.images.iter().map(|i| image("png", i.base64())));
                     let mut block = json!({"toolUseId":result.id,"content":content});
                     if result.error {
