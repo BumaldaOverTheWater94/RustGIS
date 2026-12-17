@@ -241,7 +241,14 @@ rustgis-cli ask --login                             # sign in with ChatGPT to us
 rustgis-cli ask --sample --provider chatgpt "Zoom to Tokyo"
 ```
 
-The provider is `--provider` (`anthropic`, `openai`, `chatgpt`, `gemini`, `openrouter`, `ollama`, `custom`, `requesty`, `trustedrouter`, `opper`, `mistral`, `ollama-cloud`),
+To use [Amazon Bedrock](user-guide/assistant.md#amazon-bedrock), explicitly choose
+`--provider bedrock --model converse/us.amazon.nova-lite-v1:0` or
+`--provider bedrock-mantle --model chat/openai.gpt-oss-20b`. Supply a Bedrock
+API key using `AWS_BEARER_TOKEN_BEDROCK` or set
+`RUSTGIS_BEDROCK_USE_AWS_CREDENTIALS=1` and use the AWS credential chain.
+An AWS key alone never selects a provider.
+
+The provider is `--provider` (`anthropic`, `openai`, `chatgpt`, `gemini`, `openrouter`, `ollama`, `custom`, `requesty`, `trustedrouter`, `opper`, `mistral`, `ollama-cloud`, `bedrock`, `bedrock-mantle`),
 else `RUSTGIS_ASSISTANT_PROVIDER`, else the first with a key in the environment (not Ollama Cloud,
 which `OLLAMA_API_KEY` alone never selects), else the app's
 saved provider when `--use-saved-secrets` is set, else Ollama. ChatGPT sign-in is used only when

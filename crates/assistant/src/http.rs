@@ -21,6 +21,9 @@ pub fn send_timeout(req: &HttpRequest, timeout: std::time::Duration) -> Result<H
 }
 
 fn send_with(req: &HttpRequest, timeout: std::time::Duration, mut on_chunk: Option<&mut dyn FnMut(&[u8])>) -> Result<HttpResponse, Error> {
+    // Translate and sign on the existing request worker, once per attempt.
+    let prepared = crate::bedrock::prepare(req)?;
+    let req = prepared.as_ref().map_or(req, |p| &p.http);
     // The address checked is the one used.
     let url = req.url.trim();
     if !allowed_url(url) {
@@ -63,17 +66,35 @@ fn send_with(req: &HttpRequest, timeout: std::time::Duration, mut on_chunk: Opti
     let limit = reply_limit(req);
     let mut reader = resp.body_mut().with_config().limit(limit as u64).reader();
     let mut body = Vec::new();
+    let mut decoder = prepared.as_ref().and_then(|p| p.decoder((200..300).contains(&status)));
     let mut chunk = [0u8; 8192];
     loop {
         let n = std::io::Read::read(&mut reader, &mut chunk)
             .map_err(|e| Error::transport(TransportFailure::Interrupted, format!("reading the reply: {e}")))?;
         let Some(piece) = chunk.get(..n).filter(|p| !p.is_empty()) else { break };
+        let translated;
+        let piece = if let Some(stream) = &mut decoder {
+            translated = stream.feed(piece)?;
+            translated.as_slice()
+        } else {
+            piece
+        };
+        if body.len().saturating_add(piece.len()) > limit {
+            return Err("Bedrock reply exceeds the response size limit.".into());
+        }
         if (200..300).contains(&status)
             && let Some(f) = on_chunk.as_mut()
         {
             f(piece);
         }
         body.extend_from_slice(piece);
+    }
+    if let Some(stream) = decoder {
+        body.extend(stream.end()?);
+    } else if let Some(prepared) = prepared
+        && (200..300).contains(&status)
+    {
+        body = prepared.completion(body)?;
     }
     Ok(HttpResponse { status, body, headers })
 }

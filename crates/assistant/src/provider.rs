@@ -207,6 +207,32 @@ pub const PRESETS: &[Preset] = &[
         key_url: "https://ollama.com/settings/keys",
         login: false,
     },
+    Preset {
+        id: "bedrock",
+        description: crate::bedrock::PRIVACY,
+        label: "Amazon Bedrock Runtime",
+        api: Api::OpenAi,
+        base_url: "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1",
+        model: "converse/us.amazon.nova-lite-v1:0",
+        key_env: &["AWS_BEARER_TOKEN_BEDROCK"],
+        url_env: "RUSTGIS_BEDROCK_URL",
+        keyless: false,
+        key_url: "https://console.aws.amazon.com/bedrock/home#/api-keys",
+        login: false,
+    },
+    Preset {
+        id: "bedrock-mantle",
+        description: crate::bedrock::PRIVACY,
+        label: "Amazon Bedrock Mantle",
+        api: Api::OpenAi,
+        base_url: "https://bedrock-mantle.us-east-1.api.aws/v1",
+        model: "chat/openai.gpt-oss-20b",
+        key_env: &["AWS_BEARER_TOKEN_BEDROCK"],
+        url_env: "RUSTGIS_BEDROCK_MANTLE_URL",
+        keyless: false,
+        key_url: "https://console.aws.amazon.com/bedrock/home#/api-keys",
+        login: false,
+    },
 ];
 
 /// The preset with this id.
@@ -326,6 +352,12 @@ impl Config {
         let env = |name: &str| std::env::var(name).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
         let key = p.key_env.iter().find_map(|k| env(k)).unwrap_or_default();
         let mut base_url = if p.url_env.is_empty() { None } else { env(p.url_env) }.unwrap_or_else(|| p.base_url.to_string());
+        if crate::bedrock::selected(p.id)
+            && env(p.url_env).is_none()
+            && let Some(region) = env("AWS_REGION").or_else(|| env("AWS_DEFAULT_REGION"))
+        {
+            base_url = p.base_url.replace("us-east-1", &region);
+        }
         // `OLLAMA_BASE_URL` names the server, not its OpenAI-compatible API.
         if p.id == "ollama" && !base_url.trim_end_matches('/').ends_with("/v1") {
             base_url = format!("{}/v1", base_url.trim_end_matches('/'));
@@ -398,6 +430,8 @@ impl Config {
             Some("Enter the provider's address.")
         } else if self.key.trim().is_empty() && self.login() {
             Some("Sign in with your ChatGPT account.")
+        } else if crate::bedrock::selected(&self.provider) {
+            crate::bedrock::missing(self)
         } else if self.key.trim().is_empty() && !keyless {
             Some("Enter an API key.")
         } else {
@@ -406,6 +440,10 @@ impl Config {
     }
 
     fn base(&self) -> &str {
+        if crate::bedrock::selected(&self.provider) && !crate::bedrock::valid_base(self) {
+            // Listing models can happen while the address is still being edited.
+            return "";
+        }
         self.base_url.trim().trim_end_matches('/')
     }
 }
@@ -442,15 +480,19 @@ pub fn saved_provider(prefs: &Map<String, Value>) -> Option<&'static str> {
 /// The first key-using provider whose API key `config` finds (the environment's, for
 /// `Config::from_env`). A sign-in is chosen, not assumed, and so is Ollama Cloud: its
 /// `OLLAMA_API_KEY` is often set where only a local Ollama server runs, and alone it must not send
-/// requests to ollama.com instead.
+/// requests to ollama.com instead. Likewise, a Bedrock key shared by two
+/// services never chooses either of them on its own.
 pub fn first_keyed(config: impl Fn(&str) -> Config) -> Option<&'static str> {
-    PRESETS.iter().find(|p| !p.login && p.id != "ollama-cloud" && !config(p.id).key.is_empty()).map(|p| p.id)
+    PRESETS
+        .iter()
+        .find(|p| !p.login && p.id != "ollama-cloud" && !crate::bedrock::selected(p.id) && !config(p.id).key.is_empty())
+        .map(|p| p.id)
 }
 
 /// Whether the web app can use the provider: a sign-in needs a server on this computer, and
-/// ollama.com refuses requests from web pages (its CORS preflight).
+/// Ollama Cloud and the native Bedrock transport are unavailable here.
 pub fn works_in_browser(p: &Preset) -> bool {
-    !p.login && p.id != "ollama-cloud"
+    !p.login && p.id != "ollama-cloud" && !crate::bedrock::selected(p.id)
 }
 
 /// Whether a saved or environment choice of provider can be used: one that exists and, in the web
@@ -661,7 +703,9 @@ pub const MAX_STREAM: usize = 64 << 20;
 
 /// The largest reply to read for `req`: [`MAX_STREAM`] when it asks for an event stream.
 pub fn reply_limit(req: &HttpRequest) -> usize {
-    let stream = req.headers.iter().any(|(k, v)| k.eq_ignore_ascii_case("accept") && v.contains("text/event-stream"));
+    let stream = req.headers.iter().any(|(k, v)| {
+        k.eq_ignore_ascii_case("accept") && (v.contains("text/event-stream") || v.contains("application/vnd.amazon.eventstream"))
+    });
     if stream { MAX_STREAM } else { MAX_RESPONSE }
 }
 
@@ -1460,6 +1504,13 @@ fn openai_request(cfg: &Config, system: &str, turns: &[Turn], tools: &[ToolDef])
     if !cfg.key.trim().is_empty() {
         headers.push(header("Authorization", &format!("Bearer {}", cfg.key.trim())));
     }
+    if crate::bedrock::selected(&cfg.provider) {
+        crate::bedrock::authenticate(cfg, &mut headers);
+        if std::env::var("RUSTGIS_BEDROCK_STREAM").as_deref() == Ok("0") {
+            body["stream"] = json!(false);
+            headers.retain(|(key, _)| key != "Accept");
+        }
+    }
     HttpRequest { method: "POST", url: format!("{}/chat/completions", cfg.base()), headers, body: json_body(&body) }
 }
 
@@ -2134,6 +2185,9 @@ pub fn models_request(cfg: &Config) -> HttpRequest {
             if !key.is_empty() {
                 headers.push(header("Authorization", &format!("Bearer {key}")));
             }
+            if crate::bedrock::selected(&cfg.provider) {
+                crate::bedrock::authenticate(cfg, &mut headers);
+            }
             HttpRequest { method: "GET", url: format!("{}/models", cfg.base()), headers, body: None }
         }
         Api::Responses => HttpRequest { method: "GET", url: format!("{}/models", cfg.base()), headers: responses_headers(cfg), body: None },
@@ -2163,6 +2217,13 @@ pub fn parse_models(api: Api, resp: &HttpResponse) -> Result<Vec<String>, String
         return Err(error_message(&v).unwrap_or_else(|| http_error(resp)));
     }
     let mut ids: Vec<String> = match api {
+        Api::OpenAi if v.get("modelSummaries").is_some() => v["modelSummaries"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|m| m.get("modelId").and_then(Value::as_str))
+            .map(str::to_string)
+            .collect(),
         Api::OpenAi | Api::Anthropic => v
             .get("data")
             .and_then(Value::as_array)

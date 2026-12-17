@@ -248,6 +248,8 @@ Click the model name or the gear to open the settings. The assistant works with:
 | Opper | A Swedish gateway to hundreds of models, built for keeping data in the EU. It doesn't store request content by default, but a model name without a route prefix may run outside the EU. | `claude-sonnet-5-5` | [platform.opper.ai](https://platform.opper.ai), or `OPPER_API_KEY` |
 | Mistral | Mistral AI's own API, from France. Paid API requests aren't used for training by default; on a free account, turn training off under Privacy in the admin panel. Labs and Preview models may train regardless of that setting. | `mistral-small-2603` | [console.mistral.ai](https://console.mistral.ai/api-keys), or `MISTRAL_API_KEY`; for [EU inference](https://docs.mistral.ai/inference/regional-inference), set **Address** to `https://api.eu.mistral.ai/v1` (supported models only; 10% surcharge) |
 | Ollama Cloud | Open models that Ollama runs in its cloud, mainly in the United States and at times in Europe. Ollama says it doesn't store or log prompts and responses and doesn't train on them; it keeps usage metadata. | `gpt-oss:120b` | [ollama.com](https://ollama.com/settings/keys), or `OLLAMA_API_KEY`; model names are the cloud catalog's, without `-cloud` |
+| Amazon Bedrock Runtime | Amazon Web Services (US) runs the models. Prompts and replies aren't used to train them. AWS may retain them for abuse checks depending on model and account settings. | `converse/us.amazon.nova-lite-v1:0` | [AWS console](https://console.aws.amazon.com/bedrock/home#/api-keys), `AWS_BEARER_TOKEN_BEDROCK` or [AWS credentials](#amazon-bedrock) |
+| Amazon Bedrock Mantle | Amazon Web Services (US) runs the models. Prompts and replies aren't used to train them. AWS may retain them for abuse checks depending on model and account settings. | `chat/openai.gpt-oss-20b` | [AWS console](https://console.aws.amazon.com/bedrock/home#/api-keys), `AWS_BEARER_TOKEN_BEDROCK` or [AWS credentials](#amazon-bedrock) |
 
 Last checked: November 2026. These descriptions apply to the presets' default addresses.
 If **Address** is changed, the chosen service's policy applies. These summaries aren't guarantees
@@ -270,6 +272,57 @@ only when you choose that provider. Saved settings win over the environment. The
 field changes the endpoint for providers other than ChatGPT; use the OpenAI-compatible API
 path (usually `/v1`) for local servers. Models that call tools well give the best results;
 small local models may stop early or skip steps.
+
+### Amazon Bedrock
+
+Select the AWS service explicitly. A shared Bedrock key alone never changes
+the provider. Set `AWS_REGION` or `AWS_DEFAULT_REGION` before starting the app
+or edit **Address**. The defaults are
+`https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1` and
+`https://bedrock-mantle.us-east-1.api.aws/v1`. Some Mantle models require
+`/openai/v1`. The AWS region must match the key and the chosen model.
+`RUSTGIS_BEDROCK_URL` and `RUSTGIS_BEDROCK_MANTLE_URL` override the respective
+defaults. Only the matching regional AWS host is accepted.
+
+Use a Bedrock key or leave the key empty and set
+`RUSTGIS_BEDROCK_USE_AWS_CREDENTIALS=1` to sign requests with the AWS SDK
+credential chain. Select a profile with `AWS_PROFILE` or use environment
+credentials including `AWS_SESSION_TOKEN` for temporary credentials. A key
+takes precedence. Keep IAM secrets out of the key field. These providers
+use the native Assistant transport on desktop, mobile and the command line.
+They are unavailable in the browser.
+
+Prefix the model ID with the API to choose how RustGIS calls it. The examples
+below are for `us-east-1`. The first slash separates the API from the full
+ID or profile ARN. A bare model uses Converse on Runtime, except for OpenAI
+models, and Chat Completions on Mantle.
+
+| Service | API | Model field |
+| --- | --- | --- |
+| Runtime | InvokeModel or InvokeModelWithResponseStream | `invoke/us.anthropic.claude-haiku-4-5-20251001-v1:0` |
+| Runtime | Converse or ConverseStream | `converse/us.amazon.nova-lite-v1:0` |
+| Runtime | Chat Completions | `chat/openai.gpt-oss-20b-1:0` |
+| Runtime | Responses | `responses/us.openai.gpt-5.4` |
+| Runtime | Messages | `messages/us.anthropic.claude-haiku-4-5-20251001-v1:0` |
+| Mantle | Chat Completions | `chat/openai.gpt-oss-20b` |
+| Mantle | Responses | `responses/openai.gpt-oss-20b` |
+| Mantle | Messages | `messages/anthropic.claude-haiku-4-5` |
+
+For image input on Chat Completions or Responses, try `us.openai.gpt-5.4` on Runtime or `openai.gpt-5.4` on Mantle. Keep the API prefix in the model field. Mantle automatically uses `/openai/v1` for hosted GPT-5 and GPT-6 models. GPT-OSS uses `/v1` on Mantle and accepts text only.
+
+Invoke uses the Claude or Nova native request format. Use Converse for other
+families. The model must support the selected API and features, including tools
+and pictures when used. Set `RUSTGIS_BEDROCK_STREAM=0` for ordinary replies.
+The refresh button calls ListFoundationModels on Runtime and List Models on
+Mantle. Catalog entries may require a different API or an inference profile.
+A regional catalog does not guarantee access.
+
+AWS hosts the models. Layer names, tool results and attached pictures can be
+sent to AWS. Check AWS's [data protection](https://docs.aws.amazon.com/bedrock/latest/userguide/data-protection.html)
+and [retention modes](https://docs.aws.amazon.com/bedrock/latest/userguide/data-retention.html)
+for the account and model. Inference profiles can route requests across regions.
+RustGIS sends `store=false` on Responses requests and supplies the conversation
+history itself.
 
 ### Steps
 

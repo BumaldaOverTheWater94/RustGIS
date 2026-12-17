@@ -16,12 +16,21 @@ base64 = { workspace = true }
 sha2 = { workspace = true }
 log = { workspace = true }
 web-time = { workspace = true }
+percent-encoding = "2"
 # Pictures the user attaches to a message: read, turned upright, drawn smaller and encoded again.
 image = { workspace = true, features = ["jpeg", "webp"] }
 
 # Calling the model on the desktop and the command line. The browser calls it with its own fetch
 # (the web app's `Services::http`).
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# Bedrock uses the existing HTTP transport. Resolve IAM credentials and
+# apply AWS's HTTP SigV4 signer only on the native request worker.
+aws-config = "1"
+aws-credential-types = "1"
+aws-sigv4 = "1"
+aws-smithy-eventstream = "0.61"
+bytes = "1"
+tokio = { workspace = true }
 ureq = { version = "3", default-features = false, features = ["rustls", "platform-verifier", "gzip"] }
 # Random bytes for the sign-in's PKCE verifier and state.
 getrandom = "0.4"
