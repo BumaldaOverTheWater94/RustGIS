@@ -876,7 +876,9 @@ fn scrub_json_value(value: &mut Value, key: &str, depth: usize) {
         Value::Object(map) => {
             let entries = std::mem::take(map);
             for (k, mut v) in entries {
-                let sensitive = rustgis_engine::data::address::log_sensitive(&k);
+                // The native Converse replay and the next request's signed blocks are private.
+                let sensitive = matches!(k.as_str(), "converseContent" | "reasoningContent" | "reasoning_content")
+                    || rustgis_engine::data::address::log_sensitive(&k);
                 let k = mask_trace_secrets(&rustgis_engine::data::diagnostics::redact_parameter(&k), key);
                 if sensitive {
                     v = Value::String("[redacted]".into());
@@ -1975,6 +1977,19 @@ mod tests {
             let _ = ask(&mut s, &args(management), Some(&opted_in), &env);
         }
         assert!(store.accounts().is_empty(), "asked for {:?}", store.accounts());
+    }
+
+    #[test]
+    fn trace_hides_bedrock_reasoning_on_both_turns() {
+        for body in [
+            r#"{"converseContent":[{"reasoningContent":{"reasoningText":{"text":"private","signature":"opaque"}}}],"content":"visible"}"#,
+            r#"{"messages":[{"content":[{"reasoningContent":{"redactedContent":"opaque"}},{"text":"visible"}]}]}"#,
+            r#"data: {"choices":[{"delta":{"reasoning_content":"private","content":"visible"}}]}"#,
+        ] {
+            let trace = scrub_trace_body(body, "");
+            assert!(trace.contains("visible"));
+            assert!(!trace.contains("private") && !trace.contains("opaque"));
+        }
     }
 
     #[test]
