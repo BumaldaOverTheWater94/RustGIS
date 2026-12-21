@@ -326,8 +326,10 @@ the unsigned results isn't enough, the run stops. Use **Compact** while idle
 to replace the conversation, including signed turns, with a summary of the
 visible text.
 
-RustGIS rejects malformed tool arguments and duplicate call IDs before
-running the batch. A Runtime stream can retry a temporary capacity or
+RustGIS rejects malformed JSON, non-object tool arguments, missing
+required fields and duplicate call IDs before running the batch;
+individual argument types are still checked when each call runs. A
+Runtime stream can retry a temporary capacity or
 throttling error before content starts. After content starts, a failed
 stream stops without running its calls. Keep the AWS request ID if shown
 when reporting an error.

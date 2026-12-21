@@ -1133,7 +1133,7 @@ fn assembled(api: Api, body: &[u8]) -> Option<Value> {
         );
     }
     Some(match api {
-        Api::OpenAi | Api::Mantle | Api::Converse => openai_assembled(&events),
+        Api::OpenAi | Api::Mantle | Api::Converse => openai_assembled(&events, api == Api::Mantle),
         Api::Anthropic => anthropic_assembled(&events),
         Api::Gemini => gemini_assembled(&events),
         // Read event by event by its own parser.
@@ -1165,9 +1165,9 @@ fn stream_ended(api: Api, text: &str, events: &[Value]) -> bool {
 
 /// Chat Completions chunks: content and reasoning deltas, and calls whose arguments come in
 /// pieces, by index.
-fn openai_assembled(events: &[Value]) -> Value {
+fn openai_assembled(events: &[Value], strict: bool) -> Value {
     let (mut content, mut reasoning, mut finish) = (Value::Null, String::new(), Value::Null);
-    let mut calls: Vec<(String, String, String)> = Vec::new();
+    let mut calls: Vec<(String, String, String, bool)> = Vec::new();
     // The last chunk's, which has no choices.
     let usage = events.iter().rev().find_map(|e| e.get("usage").filter(|u| u.is_object()));
     for e in events {
@@ -1204,6 +1204,7 @@ fn openai_assembled(events: &[Value]) -> Value {
                     calls.push(Default::default());
                 }
                 if let Some(c) = calls.get_mut(i) {
+                    c.3 = true;
                     if let Some(id) = id {
                         c.0 = id.to_string();
                     }
@@ -1225,12 +1226,13 @@ fn openai_assembled(events: &[Value]) -> Value {
         content = Value::Null;
     }
     let mut message = json!({"role": "assistant", "content": content});
-    // Slots no piece named (a stray index) are no call.
-    calls.retain(|c| !c.1.is_empty());
+    // Slots no piece named (a stray index) are no call; Mantle keeps touched slots so
+    // incomplete calls fail batch validation instead of being dropped silently.
+    calls.retain(|c| if strict { c.3 } else { !c.1.is_empty() });
     if !calls.is_empty() {
         message["tool_calls"] = calls
             .into_iter()
-            .map(|(id, name, args)| json!({"id": id, "type": "function", "function": {"name": name, "arguments": args}}))
+            .map(|(id, name, args, _)| json!({"id": id, "type": "function", "function": {"name": name, "arguments": args}}))
             .collect();
     }
     if !reasoning.is_empty() {

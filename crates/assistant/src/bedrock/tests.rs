@@ -611,14 +611,56 @@ fn missing_required_arguments_and_destination_changes_stop_execution() {
         let mut a = crate::Agent::new(config("bedrock-mantle"), &s);
         let _ = a.ask("search", &s);
         if switch {
+            let prior = json!({
+                "choices":[{"message":{"tool_calls":[{"id":"prior","function":{"name":"list_layers","arguments":"{}"}}]},"finish_reason":"tool_calls"}],
+                "usage":{"prompt_tokens":10,"completion_tokens":5}
+            });
+            assert!(matches!(a.receive(a.generation(), Ok(response(prior.to_string().into_bytes())), &mut s), crate::Step::Send(_)));
+            assert!(!a.usage().unwrap().partial);
             a.config.model = "another.model".into();
         }
+        let tools_before = a.transcript.iter().filter(|e| matches!(e, crate::Entry::Tool { .. })).count();
         let name = if switch { "list_layers" } else { "run_command" };
         let body = json!({"choices":[{"message":{"tool_calls":[{"id":"one","function":{"name":name,"arguments":"{}"}}]},"finish_reason":"tool_calls"}]});
         assert_eq!(a.receive(a.generation(), Ok(response(body.to_string().into_bytes())), &mut s), crate::Step::Done);
         assert!(matches!(a.transcript.last(), Some(crate::Entry::Error(_))));
-        assert!(!a.transcript.iter().any(|e| matches!(e, crate::Entry::Tool { .. })));
+        assert_eq!(a.transcript.iter().filter(|e| matches!(e, crate::Entry::Tool { .. })).count(), tools_before);
+        if switch {
+            assert!(a.usage().unwrap().partial);
+        }
     }
+}
+
+#[test]
+fn mantle_stream_keeps_populated_incomplete_calls_and_sparse_valid_calls() {
+    let chunk = |calls: Value| format!("data: {}\n\n", json!({"choices":[{"delta":{"tool_calls":calls}}]}));
+    let end = format!("data: {}\n\ndata: [DONE]\n\n", json!({"choices":[{"delta":{},"finish_reason":"tool_calls"}]}));
+
+    // A valid call plus an unnamed populated slot must reject the entire batch on SSE.
+    for bad_args in ["{", "{}"] {
+        let body = format!(
+            "{}{}{end}",
+            chunk(json!([{"index":0,"id":"c0","function":{"name":"list_layers","arguments":"{}"}}])),
+            chunk(json!([{"index":1,"id":"c1","function":{"arguments":bad_args}}])),
+        );
+        let mut s = rustgis_engine::Session::new(rustgis_engine::Project::default());
+        let mut a = crate::Agent::new(config("bedrock-mantle"), &s);
+        let _ = a.ask("list layers", &s);
+        assert_eq!(a.receive(a.generation(), Ok(response(body.into_bytes())), &mut s), crate::Step::Done);
+        assert!(!a.transcript.iter().any(|e| matches!(e, crate::Entry::Tool { .. })));
+        assert!(matches!(a.transcript.last(), Some(crate::Entry::Error(_))));
+    }
+
+    // Untouched sparse slots (e.g. index 0 absent) still allow a valid split-argument call at index 1.
+    let sparse = format!(
+        "{}{}{end}",
+        chunk(json!([{"index":1,"id":"call","function":{"name":"list_layers","arguments":""}}])),
+        chunk(json!([{"index":1,"function":{"arguments":"{}"}}])),
+    );
+    let reply = parse_reply(crate::Api::Mantle, &response(sparse.into_bytes())).unwrap();
+    assert_eq!(reply.calls.len(), 1);
+    assert_eq!(reply.calls[0].id, "call");
+    assert_eq!(reply.calls[0].args, json!({}));
 }
 
 #[test]

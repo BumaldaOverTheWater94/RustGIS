@@ -1012,6 +1012,7 @@ impl Agent {
             && (crate::bedrock::selected(&to.0) || crate::bedrock::selected(&self.config.provider))
             && to != &identity(&self.config)
         {
+            self.usage.partial = true;
             self.transcript.push(Entry::Error("The Bedrock destination changed while waiting. No calls from this reply ran.".into()));
             self.state = State::Idle;
             return Step::Done;
