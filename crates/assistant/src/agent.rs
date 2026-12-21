@@ -786,8 +786,16 @@ impl Agent {
         }
         self.state = State::Waiting;
         self.preview = Some(provider::StreamPreview::new(self.config.api()));
-        self.sent_to = Some(identity(&self.config));
-        self.sent_images_to = compact::has_images(&self.turns).then(|| identity(&self.config));
+        let destination = identity(&self.config);
+        let captions = !crate::bedrock::rich_results(&self.config) && compact::has_tool_images(&self.turns);
+        if captions && self.sent_to.as_ref() != Some(&destination) {
+            self.transcript.push(Entry::Note(Note::new(
+                "This Bedrock model receives captions for earlier map pictures. You can still attach user pictures on compatible models.",
+            )));
+        }
+        let sent_images = if captions { compact::has_pictures(&self.turns) } else { compact::has_images(&self.turns) };
+        self.sent_images_to = sent_images.then(|| destination.clone());
+        self.sent_to = Some(destination);
         let off = self.refused_reasoning().then(|| Config { reasoning: Some(false), ..self.config.clone() });
         Step::Send(provider::chat_request(off.as_ref().unwrap_or(&self.config), &self.system, &self.turns, &self.tool_defs()))
     }
@@ -1099,7 +1107,7 @@ impl Agent {
             Err(_) if images_refused => {
                 self.no_images.extend(self.sent_images_to.take());
                 // Each kind of picture the request carried is said: the map's, the user's.
-                if compact::has_tool_images(&self.turns) {
+                if crate::bedrock::rich_results(&self.config) && compact::has_tool_images(&self.turns) {
                     self.transcript.push(Entry::Note(Note::new(
                         "The model doesn't read images: the map's pictures go to it as their captions, and view_map is off for it.",
                     )));

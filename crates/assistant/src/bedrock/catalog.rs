@@ -45,9 +45,9 @@ pub(crate) fn merge(
 
     // Profile discovery is optional. Keep direct IDs and previously completed
     // pages if the next page fails, and let the caller show a partial-list notice.
-    let complete = profiles(req, origin, &active, &mut ids, &mut fetch).is_some();
+    let issue = profiles(req, origin, &active, &mut ids, &mut fetch).err();
     let models: Vec<_> = ids.into_iter().map(|id| json!({"id":id})).collect();
-    response.body = json!({"data":models,"profilesIncomplete":!complete}).to_string().into_bytes();
+    response.body = json!({"data":models,"profilesIncomplete":issue.is_some(),"profileIssue":issue}).to_string().into_bytes();
     Ok(response)
 }
 
@@ -59,17 +59,25 @@ fn profiles(
     active: &HashSet<&str>,
     ids: &mut HashSet<String>,
     fetch: &mut impl FnMut(&HttpRequest) -> Result<HttpResponse, Error>,
-) -> Option<()> {
+) -> Result<(), String> {
+    let invalid = "Invalid profile page";
     let first = format!("{origin}/inference-profiles?maxResults=1000");
     let mut page = HttpRequest { url: first.clone(), ..req.clone() };
     let mut seen = HashSet::new();
     for _ in 0..MAX_PAGES {
-        let result = fetch(&page).ok()?;
+        let result = fetch(&page).map_err(|e| match e.transport {
+            Some(crate::error::TransportFailure::Timeout) => "Profile request timed out",
+            _ => "Profile request failed",
+        })?;
         if result.status != 200 {
-            return None;
+            let mut reason = format!("HTTP {}", result.status);
+            if let Some(id) = result.request_id().filter(|s| s.len() <= 100 && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')) {
+                reason.push_str(&format!(" (request {id})"));
+            }
+            return Err(reason);
         }
-        let profiles: Value = serde_json::from_slice(&result.body).ok()?;
-        for profile in profiles["inferenceProfileSummaries"].as_array()? {
+        let profiles: Value = serde_json::from_slice(&result.body).map_err(|_| invalid)?;
+        for profile in profiles["inferenceProfileSummaries"].as_array().ok_or(invalid)? {
             if profile["status"] == "ACTIVE"
                 && let Some(id) = profile["inferenceProfileId"].as_str()
                 && profile["models"].as_array().is_some_and(|models| {
@@ -81,21 +89,24 @@ fn profiles(
                     })
                 })
             {
-                if id.len() > 2048 || ids.len() >= crate::provider::MAX_MODELS {
-                    return None;
+                if id.len() > 2048 {
+                    return Err(invalid.into());
+                }
+                if ids.len() >= crate::provider::MAX_MODELS && !ids.contains(id) {
+                    return Err("Model list limit reached".into());
                 }
                 ids.insert(id.to_owned());
             }
         }
         let token = match &profiles["nextToken"] {
-            Value::Null => return Some(()),
-            Value::String(token) if token.is_empty() => return Some(()),
-            value => value.as_str()?,
+            Value::Null => return Ok(()),
+            Value::String(token) if token.is_empty() => return Ok(()),
+            value => value.as_str().ok_or(invalid)?,
         };
         if token.len() > 2048 || !seen.insert(token.to_owned()) {
-            return None;
+            return Err("Invalid or repeated profile page token".into());
         }
         page.url = format!("{first}&nextToken={}", super::s3::encode(token, true));
     }
-    None
+    Err("Profile page limit reached".into())
 }

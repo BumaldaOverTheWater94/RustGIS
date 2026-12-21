@@ -914,6 +914,7 @@ pub const NOTE_TEMPLATES: &[&str] = &[
     "The connection failed; trying again in {seconds} s.",
     "The model sent an empty reply; ask again, or try another model.",
     "The model doesn't read images: the map's pictures go to it as their captions, and view_map is off for it.",
+    "This Bedrock model receives captions for earlier map pictures. You can still attach user pictures on compatible models.",
     "This model doesn't read images: the pictures go to it as their names only. Pick a model that reads images to show them.",
     "A message takes at most {most} pictures: {names} left out.",
     "Attached {name}, sent at {size} (from {from}).",
@@ -2244,7 +2245,7 @@ pub fn parse_models(api: Api, resp: &HttpResponse) -> Result<Vec<String>, String
 }
 
 /// A refresh can return usable models even if profile discovery was interrupted.
-pub fn parse_models_with_notice(api: Api, resp: &HttpResponse) -> Result<(Vec<String>, Option<&'static str>), String> {
+pub fn parse_models_with_notice(api: Api, resp: &HttpResponse) -> Result<(Vec<String>, Option<String>), String> {
     let v: Value = serde_json::from_slice(&resp.body).map_err(|_| http_error(resp))?;
     if !(200..300).contains(&resp.status) {
         return Err(error_message(&v).unwrap_or_else(|| http_error(resp)));
@@ -2290,8 +2291,10 @@ pub fn parse_models_with_notice(api: Api, resp: &HttpResponse) -> Result<(Vec<St
         ids.dedup();
     }
     ids.truncate(MAX_MODELS);
-    let notice = (api == Api::Converse && v["profilesIncomplete"] == true)
-        .then_some("The Bedrock profile list is incomplete. Refresh again or enter a profile ID or ARN manually.");
+    let notice = (api == Api::Converse && v["profilesIncomplete"] == true).then(|| {
+        let cause = v["profileIssue"].as_str().map_or_else(String::new, |reason| format!("{reason}. "));
+        format!("{cause}The Bedrock profile list is incomplete. Refresh again or enter a profile ID or ARN manually.")
+    });
     Ok((ids, notice))
 }
 

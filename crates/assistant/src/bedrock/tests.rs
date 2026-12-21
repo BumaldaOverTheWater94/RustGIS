@@ -307,7 +307,7 @@ fn unfinished_thinking_obeys_stop_reason() {
 fn mantle_rejects_a_whole_batch_before_any_tool_runs() {
     let call = |index: usize, args: &str| json!({"index":index,"type":"function","id":format!("c{index}"),"function":{"name":"list_layers","arguments":args}});
     for streamed in [false, true] {
-        for args in ["{", "null", "42", "[]", "{}"] {
+        for args in ["", " ", "{", "null", "42", "[]", "{}"] {
             let calls = json!([call(0, "{}"), call(1, args)]);
             let body = if streamed {
                 let chunk = json!({"choices":[{"delta":{"tool_calls":calls},"finish_reason":"tool_calls"}]});
@@ -328,6 +328,20 @@ fn mantle_rejects_a_whole_batch_before_any_tool_runs() {
             }
         }
     }
+}
+
+#[test]
+fn mantle_empty_first_fragment_is_not_the_end_of_the_arguments() {
+    let first = json!({"index":0,"id":"call","function":{"name":"list_layers","arguments":""}});
+    let last = json!({"index":0,"function":{"arguments":"{}"}});
+    let chunk = |call: Value| {
+        let data = json!({"choices":[{"delta":{"tool_calls":[call]}}]});
+        format!("data: {data}\n\n")
+    };
+    let end = json!({"choices":[{"delta":{},"finish_reason":"tool_calls"}]});
+    let body = format!("{}{}data: {end}\n\ndata: [DONE]\n\n", chunk(first), chunk(last));
+    let reply = parse_reply(crate::Api::Mantle, &response(body.into_bytes())).unwrap();
+    assert_eq!(reply.calls[0].args, json!({}));
 }
 
 #[test]
@@ -396,10 +410,14 @@ fn runtime_catalog_joins_active_profiles_and_keeps_manual_entry() {
     assert!(chat_request(&cfg, "", &[], &[]).url.contains("/model/us.profile/converse"));
 
     for status in [400, 403, 429, 503] {
-        let failed = catalog::merge(&req, foundation.clone(), |_| Ok(crate::HttpResponse { status, ..response(vec![]) })).unwrap();
+        let failed = catalog::merge(&req, foundation.clone(), |_| {
+            Ok(crate::HttpResponse { status, headers: vec![("x-amzn-requestid".into(), "aws-id".into())], body: vec![] })
+        })
+        .unwrap();
         let (ids, notice) = provider::parse_models_with_notice(cfg.api(), &failed).unwrap();
         assert_eq!(ids, ["direct"]);
-        assert!(notice.is_some());
+        let notice = notice.unwrap();
+        assert!(notice.contains(&format!("HTTP {status}")) && notice.contains("aws-id"));
         assert!(cfg.missing().is_none());
     }
     let first = json!({"inferenceProfileSummaries":[profile("us.profile","profile","ACTIVE")],"nextToken":"more"});
@@ -409,6 +427,29 @@ fn runtime_catalog_joins_active_profiles_and_keeps_manual_entry() {
         let (ids, notice) = provider::parse_models_with_notice(cfg.api(), &partial).unwrap();
         assert_eq!(ids, ["direct", "us.profile"]);
         assert!(notice.is_some());
+    }
+}
+
+#[test]
+fn full_catalog_accepts_a_duplicate_without_warning() {
+    let cfg = config("bedrock");
+    let models: Vec<_> = (0..provider::MAX_MODELS)
+        .map(|n| {
+            json!({
+                "modelId":format!("model-{n}"),"modelLifecycle":{"status":"ACTIVE"},"inputModalities":["TEXT"],
+                "outputModalities":["TEXT"],"inferenceTypesSupported":["ON_DEMAND"]
+            })
+        })
+        .collect();
+    let foundation = response(json!({"modelSummaries":models}).to_string().into_bytes());
+    for (id, partial) in [("model-1", false), ("new-model", true)] {
+        let page = json!({"inferenceProfileSummaries":[{"status":"ACTIVE","inferenceProfileId":id,
+            "models":[{"modelArn":"arn:aws:bedrock:us-east-1::foundation-model/model-1"}]}]});
+        let merged =
+            catalog::merge(&provider::models_request(&cfg), foundation.clone(), |_| Ok(response(page.to_string().into_bytes()))).unwrap();
+        let (ids, notice) = provider::parse_models_with_notice(cfg.api(), &merged).unwrap();
+        assert_eq!(ids.len(), provider::MAX_MODELS);
+        assert_eq!(notice.is_some(), partial);
     }
 }
 
@@ -474,6 +515,25 @@ fn gpt_user_pictures_survive_without_unsupported_map_results() {
     assert_eq!(messages[3]["content"], "map");
     assert_eq!(messages[4]["role"], "user");
     assert_eq!(messages[4]["content"][1]["image_url"]["url"], "data:image/png;base64,Ag==");
+}
+
+#[test]
+fn switching_to_text_tool_results_explains_captions_and_keeps_the_map() {
+    let mut s = rustgis_engine::Session::new(rustgis_engine::Project::default());
+    let mut a = crate::Agent::new(config("bedrock"), &s);
+    let _ = a.ask("look at the map", &s);
+    let tool = json!({"toolUse":{"toolUseId":"v","name":"view_map","input":{"width":64,"height":64}}});
+    let answer = |block: Value, reason: &str| {
+        let full = json!({"output":{"message":{"content":[block]}},"stopReason":reason});
+        Ok(response(reply::completion(full.to_string().as_bytes()).unwrap()))
+    };
+    assert!(matches!(a.receive(a.generation(), answer(tool, "tool_use"), &mut s), crate::Step::Send(_)));
+    assert_eq!(a.receive(a.generation(), answer(json!({"text":"OK"}), "end_turn"), &mut s), crate::Step::Done);
+    a.config.model = "us.openai.gpt-5.4".into();
+    let crate::Step::Send(req) = a.ask("now?", &s) else { panic!() };
+    assert!(req.body.unwrap().contains("this model does not support tool images"));
+    assert!(matches!(a.transcript.last(),Some(crate::Entry::Note(note)) if note.template.contains("captions")));
+    assert!(crate::compact::has_tool_images(a.turns()));
 }
 
 #[test]

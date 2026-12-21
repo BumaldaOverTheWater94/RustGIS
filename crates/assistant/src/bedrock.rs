@@ -19,8 +19,8 @@ pub(crate) use request::converse;
 
 const FOUNDATION: &str = "/foundation-models?byOutputModality=TEXT";
 
-/// ToolResultBlock.status and ToolResultContentBlock.image are supported by
-/// Nova and Claude 3/4. A geographic prefix or a profile ARN may precede the ID.
+/// Only Converse restricts nested images and status to Nova and Claude 3/4.
+/// Other routes keep their own image handling, e.g. a user message on Mantle.
 pub(crate) fn rich_results(cfg: &Config) -> bool {
     if cfg.api() != crate::Api::Converse {
         return true;
