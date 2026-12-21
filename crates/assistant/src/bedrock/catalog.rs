@@ -27,7 +27,7 @@ pub(crate) fn merge(
     }
     let data: Value = serde_json::from_slice(&response.body).map_err(|_| "Invalid Bedrock model catalog.")?;
     let mut active = HashSet::new();
-    let mut ids = Vec::new();
+    let mut ids = HashSet::new();
     for model in data["modelSummaries"].as_array().ok_or("Missing Bedrock models.")? {
         if model["modelLifecycle"]["status"] != "ACTIVE"
             || !includes(&model["inputModalities"], "TEXT")
@@ -38,24 +38,38 @@ pub(crate) fn merge(
         if let Some(id) = model["modelId"].as_str() {
             active.insert(id);
             if includes(&model["inferenceTypesSupported"], "ON_DEMAND") {
-                ids.push(json!({"id":id}));
+                ids.insert(id.to_owned());
             }
         }
     }
+
+    // Profile discovery is optional. Keep direct IDs and previously completed
+    // pages if the next page fails, and let the caller show a partial-list notice.
+    let complete = profiles(req, origin, &active, &mut ids, &mut fetch).is_some();
+    let models: Vec<_> = ids.into_iter().map(|id| json!({"id":id})).collect();
+    response.body = json!({"data":models,"profilesIncomplete":!complete}).to_string().into_bytes();
+    Ok(response)
+}
+
+pub(super) const MAX_PAGES: usize = 100;
+
+fn profiles(
+    req: &HttpRequest,
+    origin: &str,
+    active: &HashSet<&str>,
+    ids: &mut HashSet<String>,
+    fetch: &mut impl FnMut(&HttpRequest) -> Result<HttpResponse, Error>,
+) -> Option<()> {
     let first = format!("{origin}/inference-profiles?maxResults=1000");
     let mut page = HttpRequest { url: first.clone(), ..req.clone() };
     let mut seen = HashSet::new();
-    loop {
-        let result = fetch(&page)?;
-        if result.status == 403 {
-            log::warn!("Bedrock refused ListInferenceProfiles. Enter an inference profile ID manually.");
-            break;
-        }
+    for _ in 0..MAX_PAGES {
+        let result = fetch(&page).ok()?;
         if result.status != 200 {
-            return Ok(result);
+            return None;
         }
-        let profiles: Value = serde_json::from_slice(&result.body).map_err(|_| "Invalid Bedrock profile catalog.")?;
-        for profile in profiles["inferenceProfileSummaries"].as_array().ok_or("Missing Bedrock profiles.")? {
+        let profiles: Value = serde_json::from_slice(&result.body).ok()?;
+        for profile in profiles["inferenceProfileSummaries"].as_array()? {
             if profile["status"] == "ACTIVE"
                 && let Some(id) = profile["inferenceProfileId"].as_str()
                 && profile["models"].as_array().is_some_and(|models| {
@@ -67,15 +81,21 @@ pub(crate) fn merge(
                     })
                 })
             {
-                ids.push(json!({"id":id}));
+                if id.len() > 2048 || ids.len() >= crate::provider::MAX_MODELS {
+                    return None;
+                }
+                ids.insert(id.to_owned());
             }
         }
-        let Some(token) = profiles["nextToken"].as_str().filter(|s| !s.is_empty()) else { break };
-        if !seen.insert(token.to_owned()) {
-            return Err("Bedrock repeated a profile page token.".into());
+        let token = match &profiles["nextToken"] {
+            Value::Null => return Some(()),
+            Value::String(token) if token.is_empty() => return Some(()),
+            value => value.as_str()?,
+        };
+        if token.len() > 2048 || !seen.insert(token.to_owned()) {
+            return None;
         }
         page.url = format!("{first}&nextToken={}", super::s3::encode(token, true));
     }
-    response.body = json!({"data":ids}).to_string().into_bytes();
-    Ok(response)
+    None
 }

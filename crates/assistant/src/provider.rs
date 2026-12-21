@@ -2236,8 +2236,15 @@ pub fn models_request(cfg: &Config) -> HttpRequest {
     }
 }
 
+pub(crate) const MAX_MODELS: usize = 2000;
+
 /// The model ids in a model list, sorted.
 pub fn parse_models(api: Api, resp: &HttpResponse) -> Result<Vec<String>, String> {
+    parse_models_with_notice(api, resp).map(|(ids, _)| ids)
+}
+
+/// A refresh can return usable models even if profile discovery was interrupted.
+pub fn parse_models_with_notice(api: Api, resp: &HttpResponse) -> Result<(Vec<String>, Option<&'static str>), String> {
     let v: Value = serde_json::from_slice(&resp.body).map_err(|_| http_error(resp))?;
     if !(200..300).contains(&resp.status) {
         return Err(error_message(&v).unwrap_or_else(|| http_error(resp)));
@@ -2282,8 +2289,10 @@ pub fn parse_models(api: Api, resp: &HttpResponse) -> Result<Vec<String>, String
         ids.sort();
         ids.dedup();
     }
-    ids.truncate(2000);
-    Ok(ids)
+    ids.truncate(MAX_MODELS);
+    let notice = (api == Api::Converse && v["profilesIncomplete"] == true)
+        .then_some("The Bedrock profile list is incomplete. Refresh again or enter a profile ID or ARN manually.");
+    Ok((ids, notice))
 }
 
 /// A model offered by the selected ChatGPT registration.

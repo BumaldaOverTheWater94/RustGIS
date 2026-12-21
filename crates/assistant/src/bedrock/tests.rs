@@ -369,26 +369,63 @@ fn runtime_catalog_joins_active_profiles_and_keeps_manual_entry() {
         "models":[{"modelArn":format!("arn:aws:bedrock:us-west-2::foundation-model/{base}")}]})
     };
     let mut pages = 0;
-    let result=catalog::merge(&req,foundation.clone(),|page|{
-        pages+=1;
-        assert_eq!(page.headers,req.headers);
-        let url="https://bedrock.us-east-1.amazonaws.com/inference-profiles?maxResults=1000";
-        let body=if pages==1 {
-            assert_eq!(page.url,url);
-            json!({"inferenceProfileSummaries":[profile("us.profile","profile","ACTIVE"),profile("us.old","old","ACTIVE")],"nextToken":"a+b/="})
-        }else{
-            assert_eq!(page.url,format!("{url}&nextToken=a%2Bb%2F%3D"));
-            json!({"inferenceProfileSummaries":[profile("us.profile","profile","ACTIVE"),profile("global.profile","profile","ACTIVE"),profile("gone","profile","INACTIVE")]})
+    let result = catalog::merge(&req, foundation.clone(), |page| {
+        pages += 1;
+        assert_eq!(page.headers, req.headers);
+        let url = "https://bedrock.us-east-1.amazonaws.com/inference-profiles?maxResults=1000";
+        let body = if pages == 1 {
+            assert_eq!(page.url, url);
+            let first = [profile("us.profile", "profile", "ACTIVE"), profile("us.old", "old", "ACTIVE")];
+            json!({"inferenceProfileSummaries": first, "nextToken": "a+b/="})
+        } else {
+            assert_eq!(page.url, format!("{url}&nextToken=a%2Bb%2F%3D"));
+            let second = [
+                profile("us.profile", "profile", "ACTIVE"),
+                profile("global.profile", "profile", "ACTIVE"),
+                profile("gone", "profile", "INACTIVE"),
+            ];
+            json!({"inferenceProfileSummaries": second})
         };
         Ok(response(body.to_string().into_bytes()))
-    }).unwrap();
-    let ids = provider::parse_models(cfg.api(), &result).unwrap();
+    })
+    .unwrap();
+    let (ids, notice) = provider::parse_models_with_notice(cfg.api(), &result).unwrap();
+    assert!(notice.is_none());
     assert_eq!(ids, ["direct", "global.profile", "us.profile"]);
     cfg.model = ids[2].clone();
     assert!(chat_request(&cfg, "", &[], &[]).url.contains("/model/us.profile/converse"));
-    let denied = catalog::merge(&req, foundation, |_| Ok(crate::HttpResponse { status: 403, ..response(vec![]) })).unwrap();
-    assert_eq!(provider::parse_models(cfg.api(), &denied).unwrap(), ["direct"]);
-    assert!(cfg.missing().is_none());
+
+    for status in [400, 403, 429, 503] {
+        let failed = catalog::merge(&req, foundation.clone(), |_| Ok(crate::HttpResponse { status, ..response(vec![]) })).unwrap();
+        let (ids, notice) = provider::parse_models_with_notice(cfg.api(), &failed).unwrap();
+        assert_eq!(ids, ["direct"]);
+        assert!(notice.is_some());
+        assert!(cfg.missing().is_none());
+    }
+    let first = json!({"inferenceProfileSummaries":[profile("us.profile","profile","ACTIVE")],"nextToken":"more"});
+    for failure in [Err(crate::Error::from("timeout")), Ok(response(b"malformed".to_vec())), Ok(response(first.to_string().into_bytes()))] {
+        let mut pages = [Ok(response(first.to_string().into_bytes())), failure].into_iter();
+        let partial = catalog::merge(&req, foundation.clone(), |_| pages.next().unwrap()).unwrap();
+        let (ids, notice) = provider::parse_models_with_notice(cfg.api(), &partial).unwrap();
+        assert_eq!(ids, ["direct", "us.profile"]);
+        assert!(notice.is_some());
+    }
+}
+
+#[test]
+fn unique_tokens_cannot_keep_profile_discovery_running() {
+    let cfg = config("bedrock");
+    let foundation = response(json!({"modelSummaries":[]}).to_string().into_bytes());
+    let mut count = 0;
+    let partial = catalog::merge(&provider::models_request(&cfg), foundation, |_| {
+        count += 1;
+        assert!(count <= catalog::MAX_PAGES);
+        let page = json!({"inferenceProfileSummaries":[], "nextToken":count.to_string()});
+        Ok(response(page.to_string().into_bytes()))
+    })
+    .unwrap();
+    assert_eq!(count, catalog::MAX_PAGES);
+    assert!(provider::parse_models_with_notice(cfg.api(), &partial).unwrap().1.is_some());
 }
 
 #[test]
@@ -426,6 +463,36 @@ fn gpt_user_pictures_survive_without_unsupported_map_results() {
             assert!(result["content"][0]["text"].as_str().unwrap().contains("failed"));
         }
     }
+    // Mantle Chat sends the picture in a separate user message, never in the tool result.
+    let mut mantle = config("bedrock-mantle");
+    mantle.model = "openai.gpt-5.4".into();
+    let req = chat_request(&mantle, "", &turns, &crate::tools::defs());
+    let body: Value = serde_json::from_str(req.body.as_deref().unwrap()).unwrap();
+    let messages = &body["messages"];
+    assert_eq!(messages[3]["role"], "tool");
+    assert_eq!(messages[3]["tool_call_id"], "map");
+    assert_eq!(messages[3]["content"], "map");
+    assert_eq!(messages[4]["role"], "user");
+    assert_eq!(messages[4]["content"][1]["image_url"]["url"], "data:image/png;base64,Ag==");
+}
+
+#[test]
+fn overflow_keeps_the_signed_run_and_offers_explicit_compaction() {
+    let mut s = rustgis_engine::Session::new(rustgis_engine::Project::default());
+    let mut a = crate::Agent::new(config("bedrock"), &s);
+    let _ = a.ask("list layers", &s);
+    let blocks = json!([
+        {"reasoningContent":{"reasoningText":{"text":"private","signature":"opaque"}}},
+        {"toolUse":{"toolUseId":"t","name":"list_layers","input":{}}}
+    ]);
+    let full = json!({"output":{"message":{"content":blocks}},"stopReason":"tool_use"});
+    let body = reply::completion(full.to_string().as_bytes()).unwrap();
+    assert!(matches!(a.receive(a.generation(), Ok(response(body)), &mut s), crate::Step::Send(_)));
+    assert_eq!(a.receive(a.generation(), Err("input is too long".into()), &mut s), crate::Step::Done);
+    assert!(matches!(a.transcript.last(), Some(crate::Entry::Error(e)) if e.detail.contains("Compact")));
+    assert!(matches!(&a.turns()[1], Turn::Assistant {native: Some((crate::Api::Converse, replay)),..} if replay == &blocks));
+    let crate::Step::Send(summary) = a.compact() else { panic!() };
+    assert!(!summary.body.unwrap().contains("opaque"));
 }
 
 #[test]

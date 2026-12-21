@@ -26,13 +26,11 @@ pub(crate) fn converse(cfg: &Config, system: &str, turns: &[Turn], tools: &[Tool
                 let mut parts = Vec::new();
                 for result in results {
                     let text = if result.content.trim().is_empty() { "(no output)" } else { &result.content };
-                    let mut content = vec![json!({"text":text})];
+                    let first = if !rich && result.error { json!({"text":format!("Tool failed: {text}")}) } else { json!({"text":text}) };
+                    let mut content = vec![first];
                     if rich {
                         content.extend(result.images.iter().map(|i| image("png", i.base64())));
                     } else {
-                        if result.error {
-                            content[0] = json!({"text":format!("Tool failed: {text}")});
-                        }
                         for picture in &result.images {
                             content.push(json!({"text":format!("{} (this model does not support tool images)", picture.caption())}));
                         }

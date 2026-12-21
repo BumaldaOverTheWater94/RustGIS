@@ -1062,20 +1062,25 @@ impl Agent {
         let reply = match parsed {
             Ok(r) => r,
             // Too long for the model: compact the finished part of the conversation and go on, once.
-            Err(e) if compact::overflowed(&e) && !self.overflow_compacted => {
-                self.overflow_compacted = true;
+            Err(mut e) if compact::overflowed(&e) => {
                 let upto = compact::boundary(&self.turns);
-                // The run under way's results may be what's too long: cut them too.
                 let signed = crate::bedrock::signed_prefix(&self.turns);
-                let trimmed = compact::trim_results(&mut self.turns[signed..]);
-                if upto > 0 && upto >= signed {
-                    if signed == 0 {
-                        compact::trim(&mut self.turns, upto);
+                if !self.overflow_compacted {
+                    self.overflow_compacted = true;
+                    let trimmed = compact::trim_results(&mut self.turns[signed..]);
+                    if upto > 0 && upto >= signed {
+                        if signed == 0 {
+                            compact::trim(&mut self.turns, upto);
+                        }
+                        return self.summarise(upto, true);
                     }
-                    return self.summarise(upto, true);
+                    if trimmed {
+                        return self.send();
+                    }
                 }
-                if trimmed {
-                    return self.send();
+                if signed > upto {
+                    e.detail
+                        .push_str(" Signed Bedrock history cannot be shortened during this run. Use Compact or start a new conversation.");
                 }
                 self.transcript.push(Entry::Error(e));
                 self.state = State::Idle;
